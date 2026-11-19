@@ -409,7 +409,7 @@ Control de asistencia y horas compensadas de fin de año, a partir de la **Resol
 | 8 | **Papelera de reciclaje e historial** — mismo patrón que los demás módulos de casos | ✅ v5.4 |
 | 9 | **Exportar Excel** — resumen de apoyo interno (no reemplaza el formato oficial SDS-THO-FT-106 V.1 que exige la resolución) | ✅ v5.4 |
 
-No integrado al Backup General/ZIP ni a la Búsqueda Global (decisión consciente, mismo criterio que Matriz de Seguimiento).
+No integrado al Backup General/ZIP (decisión consciente). Desde 2026-11-19 sí aparece en la Búsqueda Global, respetando la autogestión: cada funcionario solo encuentra sus propios registros; admin/jefe, los de todos.
 
 ---
 
@@ -600,7 +600,7 @@ A partir de la Resolución 2307 de 2026 (modifica temporalmente la Resolución 2
 - **Ciclo configurable, no hardcoded** — turnos, sábados habilitados, fechas y metas se administran desde `/compensatorios/ciclo` (solo admin/jefe), para reutilizar el módulo en años siguientes sin pedir cambios de código.
 - **Ajustes por justa causa** — admin/jefe pueden reducir la meta de una persona (incapacidades, licencias) con motivo registrado, ya que el sistema no tiene una tabla de incapacidades propia.
 - **Roster por permiso, no por lista fija** — el resumen de la oficina solo lista a quienes tienen "puede ver" habilitado para el módulo en `/admin/usuarios`; así se excluye a alguien (contratistas, a quienes no aplica la resolución, o personal que ya no está) sin afectar su acceso al resto del sistema. El día de publicación de este módulo se excluyó así a 7 personas señaladas por el usuario.
-- **Papelera de reciclaje e historial de cambios**, mismo patrón que los demás módulos de casos. No integrado a Backup General/ZIP ni a Búsqueda Global (decisión consciente, mismo criterio que Matriz de Seguimiento).
+- **Papelera de reciclaje e historial de cambios**, mismo patrón que los demás módulos de casos. No integrado a Backup General/ZIP (decisión consciente). Integrado a la Búsqueda Global el 2026-11-19, con el mismo aislamiento por dueño.
 - Probado con `TestClient` contra la base de datos real de producción (con backups previos): autogestión de abogado/secretario/admin, spoofing de nombre bloqueado, ajustes de justa causa, duplicados de Dic 24/31, papelera/restaurar/purgar, y exclusión de personal — todo verificado antes de dejar limpios los datos de prueba.
 
 ---
@@ -634,6 +634,7 @@ Bitácora manual y exclusiva por abogado sobre en qué va cada trámite dentro d
 - **Historial de cambios por registro** — en Expedientes, SDQS, Correspondencia, Digitales y Control de Autos, la vista de detalle muestra quién creó/editó/eliminó el registro y cuándo (reutiliza `logs_actividad`).
 - **Papelera de reciclaje** — en los mismos 5 módulos, "Eliminar" ahora mueve el registro a una papelera restaurable en vez de borrarlo definitivamente. Solo admin/jefe pueden purgar en definitiva.
 - **Búsqueda global** (`/buscar`) — un solo cuadro de búsqueda por número o nombre a través de Expedientes, SDQS, Correspondencia y Digitales.
+  - **(2026-11-19) Ampliada:** ahora busca cualquier palabra en **todos los campos de texto** (asunto, tema, observaciones, radicados, autos, cédulas, etc.) de 10 fuentes: Base Expedientes (+ seguimiento mensual), SDQS, Control Trámites Internos (+ radicados de salida), Expedientes Digitales (+ comunicaciones), Control de Autos, Matriz de Seguimiento, Sala de Audiencias, Préstamo de Equipos, Bienes Muebles y Compensatorios. No distingue mayúsculas ni tildes ("atencion" = "ATENCIÓN"). Si se escriben varias palabras, trae solo los registros que tienen todas, en cualquier orden. En los números ignora guiones y puntos ("2023-ER-8331" = "2023ER8331"). Cada resultado muestra el campo donde apareció la palabra, con un fragmento resaltado. Respeta puede_ver por módulo, la papelera, la Matriz del abogado y la autogestión de Compensatorios. El filtrado se hace en Python (LIKE de SQLite no ignora tildes) y tarda unos 100 ms con la base actual. Las columnas se leen con `SELECT *`, así que una columna nueva queda incluida sola. Pruebas en `tests/test_buscar.py`.
 - **Banner de vencimientos próximos en el portal** — aviso al entrar si hay indagaciones, investigaciones, SDQS o correspondencia venciendo en los próximos 3 días.
 - Versión de la app en `main.py` y este README alineadas con la realidad del sistema (venían desactualizadas desde v3.2).
 

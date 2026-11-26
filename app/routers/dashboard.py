@@ -5,7 +5,7 @@ from app.template_utils import make_templates
 from datetime import date
 
 from app.database import get_db, row_to_dict
-from app.routers.expedientes import _enriquecer
+from app.routers.expedientes import _enriquecer, alertas_activas
 
 router = APIRouter()
 templates = make_templates(str(Path(__file__).parent.parent / "templates"))
@@ -70,15 +70,15 @@ async def dashboard(request: Request):
     tendencia_max = max((t["cantidad"] for t in tendencia), default=1)
 
     # Alertas: misma fuente de verdad que Lista y Exportar-filtrado (_enriquecer/
-    # calcular_alerta), para que "vencidos" signifique exactamente lo mismo en
-    # todas las vistas — incluye indagación + investigación + prescripción, y
-    # excluye expedientes ya cerrados (AUTO DE ARCHIVO / ACUMULADO / INCORPORADO).
+    # alertas_activas), para que "vencidos" signifique exactamente lo mismo en
+    # todas las vistas — indagación + investigación + prórroga + prescripción,
+    # solo de la etapa en curso, y excluye expedientes cerrados (archivo,
+    # acumulado, incorporado, trasladado).
     todos_enriquecidos = [_enriquecer(dict(r)) for r in conn.execute(
         "SELECT * FROM expedientes WHERE eliminado_en IS NULL"
     ).fetchall()]
 
-    def _alertas(e):
-        return (e["alerta_ind"], e["alerta_inv"], e["alerta_prescripcion"])
+    _alertas = alertas_activas
 
     vencidos = sum(1 for e in todos_enriquecidos if any(a["clase"] == "vencido" for a in _alertas(e)))
     prox30 = sum(1 for e in todos_enriquecidos if any(
@@ -89,7 +89,7 @@ async def dashboard(request: Request):
     ))
 
     def _min_dias_indinv(e):
-        vals = [a["dias"] for a in (e["alerta_ind"], e["alerta_inv"]) if a["dias"] is not None]
+        vals = [a["dias"] for a in (e["alerta_ind"], e["alerta_inv"], e["alerta_prorroga"]) if a["dias"] is not None]
         return min(vals) if vals else None
 
     proximos_lista = sorted(
@@ -98,8 +98,10 @@ async def dashboard(request: Request):
     )[:15]
 
     recientes = [row_to_dict(r) for r in conn.execute(
-        "SELECT * FROM expedientes WHERE eliminado_en IS NULL ORDER BY created_at DESC LIMIT 10"
+        "SELECT * FROM expedientes WHERE eliminado_en IS NULL "
+        "ORDER BY anio DESC, CAST(n_expediente AS INTEGER) DESC LIMIT 10"
     ).fetchall()]
+    abiertos = sum(1 for e in todos_enriquecidos if (e.get("estado_proceso") or "").strip().upper() == "ABIERTO")
 
     conn.close()
 
@@ -111,4 +113,5 @@ async def dashboard(request: Request):
         "tendencia": tendencia, "tendencia_max": tendencia_max,
         "vencidos": vencidos, "prox30": prox30, "prox60": prox60,
         "proximos_lista": proximos_lista, "recientes": recientes, "hoy": hoy,
+        "abiertos": abiertos,
     })

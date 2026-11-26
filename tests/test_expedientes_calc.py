@@ -2,7 +2,7 @@
 Regresión sobre las fechas de vencimiento calculadas de Base Expedientes
 (_enriquecer) y la clasificación de alerta (calcular_alerta), que alimentan
 tanto la Lista como el Dashboard — el patrón "Dashboard con cálculo propio
-divergente de su Lista" se repitió 2 veces en AUDITORIA.md (H9/H10, H17).
+divergente de su Lista" se repitió 2 veces en docs/AUDITORIA.md (H9/H10, H17).
 """
 from datetime import date, timedelta
 

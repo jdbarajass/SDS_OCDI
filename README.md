@@ -116,23 +116,28 @@ Aplicación **web local** (LAN) que:
 
 ### Campos del expediente por bloques
 
+> **v5.7 (2026-11-26):** alineados con el Excel oficial **"BASE EXPEDIENTES 2026"** de la oficina (52 columnas). El exportador y el importador usan esos mismos encabezados y ese mismo orden (`COLUMNAS_EXCEL` en `app/routers/expedientes.py`).
+
 #### Bloque 1 — Identificación
-`n_expediente`, `anio`, `mes`, `origen_proceso`, `n_radicado`, `fecha_radicado`, `fecha_siias`, `ingreso_siias`, `ingreso_siad`, `fecha_ingreso_siad`, `ingreso_sid4`
+`n_expediente`, `anio`, `item` (ej. `001-2023`), `mes`, `tipo_expediente` (FÍSICO/ELECTRÓNICO), `medio_ingreso` (canal de ingreso), `n_radicado` (radicado comunicación inicial), `fecha_radicado`, `fecha_reparto`, `abogado_asignado`, `impedimento`, `etapa_actual`, `estado_proceso` (estado final)
 
-#### Bloque 2 — Asignación y partes
-`nombre_abogado`, `impedimento`, `investigado`, `perfil_indagado`, `entidad_origen`, `quejoso`
+#### Bloque 2 — Partes
+`entidad_origen` (entidad remitente), `quejoso` (quejoso y/o informante), `nombre_investigado` (disciplinados), `cedula`, `perfil_investigado` (cargo del disciplinado, texto libre con sugerencias), `area_origen_investigado` (propio del sistema)
 
-#### Bloque 3 — Asunto y tipología
-`asunto`, `tipologia`, `descripcion_tipologia`, `relacionado_siniestro`, `responsable_siniestro`, `relacionado_acoso`, `responsable_acoso`, `relacionado_corrupcion`, `valores_institucionales`, `fecha_hechos`
+#### Bloque 3 — Hechos y tipología
+`asunto` (descripción clara y detallada de los hechos), `tipo_conducta` (instantánea / permanente o continuada / omisiva), `tipologia`, `descripcion_tipologia`, `relacionado_siniestro`, `responsable_siniestro`, `relacionado_maltrato`, `responsable_maltrato`, `relacionado_corrupcion`, `valores_institucionales`, `fecha_hechos_obs` (**texto libre**), `fecha_posible_prescripcion` (**texto libre**)
 
 #### Bloque 4 — Indagación Previa
-`fecha_apertura_indagacion`, `numero_auto_apertura_ind`, `fecha_auto_apertura_ind`, `plazo_ind` (días), `fecha_vencimiento_ind`, `numero_auto_traslado_ind`, `fecha_auto_traslado_ind`, `numero_auto_archivo_ind`, `fecha_auto_archivo_ind`
+`fecha_auto_apertura_ind`, `numero_auto_apertura_ind`, `fecha_vencimiento_ind` (calculada: +6 meses)
 
-#### Bloque 5 — Investigación Disciplinaria (condicional)
-`fecha_apertura_investigacion`, `numero_auto_apertura_inv`, `fecha_auto_apertura_inv`, `plazo_inv` (días), `fecha_vencimiento_inv`, `numero_auto_traslado_inv`, `fecha_auto_traslado_inv`, `numero_auto_archivo_inv`, `fecha_auto_archivo_inv`
+#### Bloque 5 — Investigación Disciplinaria y prórroga
+`fecha_apertura_investigacion`, `numero_auto_apertura_inv`, `fecha_vencimiento_inv` (calculada: +6 meses), `prorroga` (SI/NO/N/A), `numero_auto_prorroga`, `fecha_prorroga`, `tiempo_prorroga` (meses; vacío = 6), `fecha_vencimiento_prorroga` (calculada)
 
-#### Bloque 6 — Cierre
-`etapa`, `estado_proceso`, `observaciones_finales`
+#### Bloque 6 — Actuaciones y cierre
+`ultima_actuacion`, `fecha_ultimo_impulso`, `numero_auto_traslado`, `fecha_auto_traslado`, `descripcion_cargos`, `numero_auto_pliego_cargos`, `fecha_auto_pliego_cargos`, `numero_auto_acumulacion`, `fecha_auto_acumulacion`, `expediente_acumula`, `numero_auto_archivo`, `fecha_auto_archivo`, `observaciones`
+
+#### Campos legados (sin casilla en el formulario, se conservan en BD y backups)
+`fecha_apertura_expediente`, `fecha_hechos`, `fecha_ultima_act_indagacion`, `numero_auto_ultima_act_ind`, `fecha_ultima_act_investigacion`, `numero_auto_ultima_act_inv`
 
 #### Metadata
 `created_at`, `updated_at`, `created_by`
@@ -186,6 +191,7 @@ Aplicación **web local** (LAN) que:
 | 6 | **Importar desde Excel** — Cargue masivo `.xlsx` con detección de hoja, duplicados y limpieza de errores | ✅ v2.1 |
 | 7 | **Exportar reporte completo** — Excel con formato y colores por alerta | ✅ v1.0 |
 | 8 | **Exportar reporte filtrado** — Filtros avanzados + selección de bloques de columnas + opción "todo + indicador EN FILTRO" | ✅ v2.1 |
+| 9 | **Formato oficial BASE EXPEDIENTES 2026** — 10 columnas nuevas, fechas en texto libre, semáforos por etapa (indagación, investigación, prórroga, prescripción), importador por encabezados del Excel de la oficina | ✅ v5.7 |
 
 ### Módulo 1B — CONTROL DE AUTOS DE SUSTANCIACIÓN Y/O TRÁMITES (`/control-autos/`)
 
@@ -444,7 +450,7 @@ No integrado al Backup General/ZIP (decisión consciente). Desde 2026-11-19 sí 
 | 10 | v3.2 — Formato de fechas DD/MM/YYYY en toda la interfaz | ✅ | 2026-04-23 |
 | 11 | Fase 3 — Pruebas con usuarios reales + ajustes | ✅ En curso desde mayo 2026 | — |
 | 12 | v3.3–v4.15 — Módulo SDQS, Herramientas PDF, formato de fechas, consecutivos y filtros en Control de Autos | ✅ | 2026-04 a 2026-05 |
-| 13 | Auditoría integral del sistema (32 hallazgos, 24 corregidos) — ver `AUDITORIA.md` | ✅ | 2026-06-10 a 2026-06-17 |
+| 13 | Auditoría integral del sistema (32 hallazgos, 24 corregidos) — ver `docs/AUDITORIA.md` | ✅ | 2026-06-10 a 2026-06-17 |
 | 14 | v5.0–v5.1 — Módulo Préstamo de Equipos y Bienes Muebles, eliminación de Mundial FIFA (código muerto), N/A en exportadores, mejoras UX (toasts, exportar en tiempo real), backup automático v2 (sqlite3.backup + ZIP + página de restauración), reporte de vencimientos críticos | ✅ | 2026-07 a 2026-08-19 |
 | 15 | v5.2 — Índices de BD, tests de regresión, historial de cambios, papelera de reciclaje, búsqueda global, banner de vencimientos próximos | ✅ | 2026-08-19 a 2026-08-20 |
 | 16 | v5.3 — Migración de todos los semáforos a días hábiles Colombia, enlaces de interés en el portal, módulo Matriz de Seguimiento (Abogados) | ✅ | 2026-08-25 a 2026-09-16 |
@@ -455,6 +461,42 @@ No integrado al Backup General/ZIP (decisión consciente). Desde 2026-11-19 sí 
 ---
 
 ### Changelog detallado
+
+#### 2026-11-26 — Orden de la carpeta del proyecto
+
+- Documentación movida a `docs/` (`INSTALACION.md`, `RESTAURACION.md`, `AUDITORIA.md`, `SBOM.md`). Se actualizaron los enlaces del README, la página `/backup/restauracion`, `restaurar_backup.py` y los tests.
+- Normas, Excel oficiales y documentos sueltos de la oficina pasaron a `docs/referencia/` (fuera de git): LN-016, Resolución 2307, Reporte de Bienes, `BASE EXPEDIENTES2026.xlsx`, el Memorando y Actividad Conflicto de Intereses.
+- Eliminado `favicon.png` de la raíz: era una copia idéntica de `app/static/favicon.png`, que es la que usa la app.
+- **Se quedan en la raíz a propósito**:
+  - `backup_diario.py`: la tarea programada de Windows y el botón "Hacer backup" del portal lo llaman en esa ruta.
+  - `restaurar_backup.py` y los `.bat`.
+  - `Tipologias_Json.txt` y `EntidadesDependencias_Json.txt`: los lee la app y el backup los restaura en la raíz.
+
+#### 2026-11-26 — v5.7: Base Expedientes con el Excel oficial "BASE EXPEDIENTES 2026" + limpieza
+
+- **Datos**: se cargaron los **308 expedientes** del Excel que la oficina terminó de actualizar a mano (2023: 67 · 2024: 72 · 2025: 90 · 2026: 79). Antes había 262 (importación del 2026-06-01, sin cambios desde entonces). Las observaciones que ya tenían los 262 se conservaron (el Excel no trae esa columna). Copia previa: `data/ocdi_backup_pre_base_expedientes_2026_20261126.db`.
+- **10 columnas nuevas** en `expedientes` (migración automática en `init_db()`): `item`, `fecha_reparto`, `tipo_conducta`, `descripcion_tipologia`, `responsable_maltrato`, `fecha_posible_prescripcion`, `prorroga`, `ultima_actuacion`, `fecha_ultimo_impulso`, `descripcion_cargos`.
+- **Fechas en texto libre**: "Fecha de los hechos" y "Fecha posible prescripción" se guardan tal como las escriben los abogados ("AÑO 2023", "2022-2023", "marzo de 2029"). Nuevo `app/fechas_libres.py` las interpreta solo para el semáforo.
+- **Semáforos**:
+  - Indagación previa y investigación: 6 meses (Ley 1952). Prórroga: fecha + tiempo de prórroga (6 meses si está vacío, como el Excel).
+  - Cada semáforo solo corre en su etapa: un expediente en investigación ya no sale "vencido" por la indagación. Si hay prórroga, manda la prórroga.
+  - Prescripción: manda la fecha posible prescripción registrada; si no hay, hechos + 5 años (conducta permanente/continuada u omisiva: desde el último hecho). Si la fecha solo tiene año o mes se marca **≈ aprox.** y toma el inicio de ese periodo.
+  - Cerrados (sin alertas): archivo, acumulado, incorporado **y trasladados**.
+  - Una sola función `alertas_activas()` para lista, dashboard, portal y exportación.
+- **Importador**: reconoce el Excel oficial (hoja `Hoja1`) por encabezados, sin importar el orden ni las tildes. También acepta el formato anterior y el del backup. Normaliza el nombre de los abogados (ej. "JANIK DE LA HOZ") y el tipo de conducta. "N/A" en columnas de fecha cuenta como vacío. Si una columna de fecha trae un texto, ese texto pasa a Observaciones. Las columnas que el Excel no trae conservan el valor que ya tenían. Corrige las prescripciones que Excel guardó como 19xx ("27-jun-30" → 27/06/1930 → **2030**; 10 casos) y "203O" → "2030".
+- **Exportador**: mismos encabezados y orden del Excel oficial, fechas reales dd/mm/aaaa, bloque nuevo **Semáforos** y columna **EN FILTRO** ("Todo + indicador" del dashboard, que antes no hacía nada).
+- **Formulario** reorganizado en el orden del Excel (11 secciones), con preview del semáforo de prescripción calculado por el servidor (`/expedientes/api/prescripcion`).
+- **Errores que ya existían y se corrigieron**:
+  - El selector de año llegaba solo hasta 2025: al editar un expediente 2026 se perdía el año.
+  - El consecutivo sugerido tomaba el máximo de todos los años (sugería 091 en 2026).
+  - El botón Eliminar estaba anidado dentro del formulario de edición.
+  - El filtro de alerta de la lista filtraba solo la página actual.
+  - El filtro de etapa no coincidía con los datos (tildes).
+  - "Ver en lista" del dashboard apuntaba a `/`.
+  - Los abogados históricos desaparecían del selector al editar.
+- **Backup General / ZIP**: incluyen las 10 columnas nuevas al final de la hoja; los backups anteriores siguen restaurando.
+- **Limpieza**: se eliminaron exportes viejos (`Correspondencia_20260922.xlsx`, `BaseExpedientes_20260526.xlsx`), la plantilla ya replicada `FORMATOCONTROLTRAMITESV1xls (1).xls`, las imágenes fuente del avatar, `.playwright-mcp/`, cachés, la plantilla sin uso `detalle.html` y 8 copias de BD `ocdi_backup_pre_*` de ago–sep.
+- Tests: 18 nuevos en `tests/test_base_expedientes_v57.py` (105 en total, todos pasan).
 
 #### 2026-11-09 — Caída del servidor (WinError 10055) y cambio de IP por switches
 
@@ -630,7 +672,7 @@ Bitácora manual y exclusiva por abogado sobre en qué va cada trámite dentro d
 **Mejoras de robustez y funcionalidad (revisión integral del sistema)**
 
 - **Índices en las 26 tablas de la BD** — evita table scans en los filtros de Expedientes/SDQS/Correspondencia/Digitales y en la verificación de sesión de cada request (la consulta más frecuente de todo el sistema).
-- **Tests automatizados** (`tests/`) — cobertura de regresión sobre los cálculos de semáforo y fechas de vencimiento que ya causaron bugs reales documentados en `AUDITORIA.md`, más un smoke test de orden de rutas.
+- **Tests automatizados** (`tests/`) — cobertura de regresión sobre los cálculos de semáforo y fechas de vencimiento que ya causaron bugs reales documentados en `docs/AUDITORIA.md`, más un smoke test de orden de rutas.
 - **Historial de cambios por registro** — en Expedientes, SDQS, Correspondencia, Digitales y Control de Autos, la vista de detalle muestra quién creó/editó/eliminó el registro y cuándo (reutiliza `logs_actividad`).
 - **Papelera de reciclaje** — en los mismos 5 módulos, "Eliminar" ahora mueve el registro a una papelera restaurable en vez de borrarlo definitivamente. Solo admin/jefe pueden purgar en definitiva.
 - **Búsqueda global** (`/buscar`) — un solo cuadro de búsqueda por número o nombre a través de Expedientes, SDQS, Correspondencia y Digitales.
@@ -903,6 +945,7 @@ SDS_OCDI/
 │   ├── database.py                         # Esquema SQLite (16 tablas), get_db(), init_db(), seed_usuarios()
 │   ├── auth_utils.py                       # hash_password, verify_password, puede_escribir, tpl, registrar_log
 │   ├── template_utils.py                   # make_templates() + filtro fmt_fecha (DD/MM/YYYY)
+│   ├── fechas_libres.py                    # Interpreta fechas en texto libre (hechos / prescripción) para el semáforo
 │   ├── routers/
 │   │   ├── __init__.py
 │   │   ├── auth.py                         # /login, /login/abogado, /login/credencial, /logout
@@ -937,7 +980,6 @@ SDS_OCDI/
 │       ├── portal.html                     # Hub sin sidebar — 6 tiles + botón backup ZIP
 │       ├── lista.html                      # /expedientes lista
 │       ├── form.html                       # Crear/editar expediente BASE (7 bloques)
-│       ├── detalle.html                    # Detalle expediente BASE
 │       ├── dashboard.html                  # Dashboard BASE 2023U
 │       ├── importar.html                   # Importar Excel BASE
 │       ├── exportar_filtrado.html          # Exportar reporte personalizado
@@ -978,8 +1020,15 @@ SDS_OCDI/
 ├── restaurar_backup.py                     # Restaura el último backup / --simulacro para probarlo
 ├── crear_bd_prueba.py                      # BD sandbox con datos ficticios (pruebas)
 ├── requirements.txt                        # Dependencias Python
-├── INSTALACION.md                          # Guía paso a paso para instalar en Windows
-├── RESTAURACION.md                         # Plan de continuidad: recuperar el sistema en otro PC
+├── generar_manual.py                       # Genera el Manual de Usuario en Word
+├── Tipologias_Json.txt                     # Catálogo de tipologías (selector del formulario de expedientes)
+├── EntidadesDependencias_Json.txt          # Árbol de dependencias SDS (área de origen)
+├── docs/
+│   ├── INSTALACION.md                      # Guía paso a paso para instalar en Windows
+│   ├── RESTAURACION.md                     # Plan de continuidad: recuperar el sistema en otro PC
+│   ├── AUDITORIA.md                        # Auditoría integral 2026-06 (32 hallazgos)
+│   ├── SBOM.md                             # Inventario de dependencias (LN-016)
+│   └── referencia/                         # Normas, Excel oficiales y documentos de la oficina (fuera de git)
 └── README.md                               # Este archivo
 ```
 
@@ -999,7 +1048,7 @@ pip install -r requirements.txt
 iniciar.bat   # doble clic en Windows
 ```
 
-Ver [INSTALACION.md](INSTALACION.md) para la guía completa paso a paso.
+Ver [INSTALACION.md](docs/INSTALACION.md) para la guía completa paso a paso.
 
 ### Uso diario
 
@@ -1052,7 +1101,7 @@ python -m uvicorn app.main:app --reload
 - `backup_diario.py`, ejecutado por la tarea programada `OCDI_Backup_Diario` de lunes a viernes a las 4:00 PM, o con el botón **"Hacer backup ahora"** del portal.
 - Crea en Google Drive un ZIP cifrado (AES-256) con un snapshot completo de `data/ocdi.db` + catálogos JSON. Conserva los últimos 30.
 - La contraseña de cifrado está en `data/backup_password.key` y **debe estar guardada también fuera del servidor**: sin ella los backups no se pueden abrir.
-- **Recuperar el sistema en otro PC:** ver **[RESTAURACION.md](RESTAURACION.md)** (plan de continuidad). Resumen: `git clone` → `pip install -r requirements.txt` → `python restaurar_backup.py` → `iniciar.bat` → `configurar_tarea_backup.bat`.
+- **Recuperar el sistema en otro PC:** ver **[RESTAURACION.md](docs/RESTAURACION.md)** (plan de continuidad). Resumen: `git clone` → `pip install -r requirements.txt` → `python restaurar_backup.py` → `iniciar.bat` → `configurar_tarea_backup.bat`.
 - **Probar que el último backup restaura todo** (sin tocar el sistema en uso): `python restaurar_backup.py --simulacro`. Recomendado una vez al mes.
 - No copies `data/ocdi.db` a mano con el servidor encendido: la base usa modo WAL y la copia puede quedar incompleta. Usa siempre el backup.
 
@@ -1097,7 +1146,8 @@ python -m uvicorn app.main:app --reload
 
 | Archivo | Descripción |
 |---------|-------------|
+| `docs/referencia/BASE EXPEDIENTES2026.xlsx` | **Fuente vigente (v5.7)**: Excel oficial de la oficina, hoja `Hoja1`, 52 columnas, 308 expedientes 2023-2026. Se importa tal cual desde `/importar`. |
 | `BASE EXPEDIENTES 2023U ORIGINAL 22-10-2025.xlsx` | Archivo de datos históricos importado. 243 expedientes en hoja `2023 - 2024`. Columnas 1–51 mapean a los 48 campos de la BD. |
 | `CORRESPONDENCIA 2026.xlsx` / `Correspondencia_20260421.xlsx` | Archivo histórico de correspondencia. 302 registros. Desde v2.5 soporta formato de 19 columnas con SINPROC, TIPO_REQ, TERMINO y URL. |
 | `SDS-CDO-FT-001_v4control_AUTOS1.xlsx` | Formato oficial de Control de Autos. Hoja "NUEVO", encabezados fila 7, datos desde fila 8, 6 columnas (B:G). Pie de página con glosario (filas 122+). |
-| `INSTALACION.md` | Guía paso a paso para instalar Python y ejecutar el sistema en Windows. |
+| `docs/INSTALACION.md` | Guía paso a paso para instalar Python y ejecutar el sistema en Windows. |

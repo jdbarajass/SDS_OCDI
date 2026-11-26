@@ -120,6 +120,12 @@
             {% elif msg == 'restaurado' %}✅ Expediente restaurado correctamente.
             {% elif msg == 'purgado' %}🗑️ Expediente eliminado definitivamente.
             {% elif msg == 'error_duplicado' %}⚠️ No se pudo restaurar: ya existe un expediente activo con ese mismo número y año.
+            {% elif msg.startswith('importado_') %}✅ Importación completa: {{ msg.replace('importado_','') }} expedientes cargados. Los semáforos se recalcularon automáticamente.
+            {% elif msg.startswith('error_duplicado_') %}⚠️ No se importó nada: el Excel trae repetido el expediente N. {{ msg.split('_')[2] }} del año {{ msg.split('_')[3] }}. Corrija el archivo e intente de nuevo.
+            {% elif msg == 'error_hoja' %}⚠️ No se encontró en el archivo una hoja con los encabezados de Base Expedientes (N. Expediente, AÑO, MES…).
+            {% elif msg == 'error_archivo' %}⚠️ El archivo no se pudo abrir. Verifique que sea un Excel .xlsx válido.
+            {% elif msg == 'error_vacio' %}⚠️ No se seleccionó ningún archivo.
+            {% elif msg == 'error_import' %}⚠️ Ocurrió un error durante la importación; no se modificó ningún dato.
             {% else %}{{ msg }}
             {% endif %}
         </div>

@@ -9,6 +9,7 @@ import zipfile
 
 from app.database import get_db
 from app.routers.correspondencia import _calcular_semaforo_row, _agregar_membrete_control_tramites
+from app.routers.expedientes import CAMPOS_V57
 from app.auth_utils import puede_escribir as _pw, registrar_log
 
 _MOD = "backup"
@@ -178,7 +179,7 @@ async def backup_exportar():
         "F. AUTO PLIEGO CARGOS","N. AUTO PLIEGO CARGOS",
         "ETAPA ACTUAL","ESTADO DEL PROCESO","OBSERVACIONES",
         "CREADO POR","FECHA CREACIÓN","ÚLTIMA ACTUALIZACIÓN",
-    ]
+    ] + [h for h, _ in CAMPOS_V57]
     campos1 = [
         "n_expediente","anio","mes","medio_ingreso","n_radicado",
         "fecha_radicado","abogado_asignado","entidad_origen",
@@ -198,7 +199,7 @@ async def backup_exportar():
         "fecha_auto_pliego_cargos","numero_auto_pliego_cargos",
         "etapa_actual","estado_proceso","observaciones",
         "created_by","created_at","updated_at",
-    ]
+    ] + [c for _, c in CAMPOS_V57]
     for col_idx, h in enumerate(headers1, 1):
         cell = ws1.cell(row=1, column=col_idx, value=h)
         cell.fill = fill_base
@@ -512,7 +513,7 @@ async def backup_importar(request: Request, archivo: UploadFile = File(...)):
                 "fecha_auto_pliego_cargos","numero_auto_pliego_cargos",
                 "etapa_actual","estado_proceso","observaciones",
                 "created_by","created_at","updated_at",
-            ]
+            ] + [c for _, c in CAMPOS_V57]   # v5.7: al final → los backups viejos siguen cargando
             conn.execute("DELETE FROM expedientes")
             for row in ws1.iter_rows(min_row=2, values_only=True):
                 if not any(v for v in row if v is not None):
@@ -908,7 +909,7 @@ async def backup_zip():
             "F. AUTO PLIEGO CARGOS","N. AUTO PLIEGO CARGOS",
             "ETAPA ACTUAL","ESTADO DEL PROCESO","OBSERVACIONES",
             "CREADO POR","FECHA CREACIÓN","ÚLTIMA ACTUALIZACIÓN",
-        ]
+        ] + [h for h, _ in CAMPOS_V57]
         campos = [
             "n_expediente","anio","mes","medio_ingreso","n_radicado",
             "fecha_radicado","abogado_asignado","entidad_origen","quejoso","asunto",
@@ -926,7 +927,7 @@ async def backup_zip():
             "fecha_auto_pliego_cargos","numero_auto_pliego_cargos",
             "etapa_actual","estado_proceso","observaciones",
             "created_by","created_at","updated_at",
-        ]
+        ] + [c for _, c in CAMPOS_V57]
         for ci, h in enumerate(headers, 1):
             cell = ws.cell(row=1, column=ci, value=h)
             cell.fill = fill; cell.font = h_font; cell.alignment = center

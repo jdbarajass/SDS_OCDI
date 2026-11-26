@@ -32,7 +32,7 @@
 <div class="dash-cards">
     <div class="dash-card dash-card-blue">
         <div class="dash-card-num">{{ total }}</div>
-        <div class="dash-card-label">Total Expedientes</div>
+        <div class="dash-card-label">Total Expedientes · {{ abiertos }} abiertos</div>
         <a href="/expedientes" class="dash-card-link">Ver todos →</a>
     </div>
     <div class="dash-card dash-card-danger">
@@ -158,31 +158,29 @@
 <!-- ── PRÓXIMOS A VENCER ─────────────────────────────── -->
 {% if proximos_lista %}
 <div class="card" style="margin-top:16px">
-    <h3 class="stat-card-title">⚠️ Próximos a Vencer / Vencidos (60 días hábiles)</h3>
+    <h3 class="stat-card-title">⚠️ Próximos a Vencer / Vencidos (60 días hábiles) — etapa en curso</h3>
     <div class="table-wrapper" style="box-shadow:none; border:none">
         <table class="data-table">
             <thead>
                 <tr>
-                    <th>N° Exp.</th>
-                    <th>Año</th>
-                    <th>Investigado</th>
+                    <th>Expediente</th>
+                    <th>Disciplinado(s)</th>
                     <th>Abogado</th>
                     <th>Etapa</th>
                     <th>Venc. Indagación</th>
-                    <th>Venc. Investigación</th>
+                    <th>Venc. Investigación / Prórroga</th>
                     <th></th>
                 </tr>
             </thead>
             <tbody>
                 {% for exp in proximos_lista %}
                 <tr>
-                    <td class="exp-num"><strong>{{ exp.n_expediente }}</strong></td>
-                    <td>{{ exp.anio }}</td>
+                    <td class="exp-num"><strong>{{ exp.item or (exp.n_expediente ~ '-' ~ exp.anio) }}</strong></td>
                     <td class="td-texto">{{ exp.nombre_investigado or '—' }}</td>
                     <td class="td-texto">{{ exp.abogado_asignado or '—' }}</td>
                     <td><span class="etapa-badge">{{ exp.etapa_actual or '—' }}</span></td>
                     <td>
-                        {% if exp.fecha_vencimiento_ind %}
+                        {% if exp.fecha_vencimiento_ind and exp.alerta_ind.dias is not none %}
                         <span class="alerta-badge alerta-{{ exp.alerta_ind.clase }}">
                             {{ exp.fecha_vencimiento_ind }}<br>
                             <small>{{ exp.alerta_ind.texto }}</small>
@@ -190,7 +188,12 @@
                         {% else %}—{% endif %}
                     </td>
                     <td>
-                        {% if exp.fecha_vencimiento_inv %}
+                        {% if exp.alerta_prorroga.dias is not none %}
+                        <span class="alerta-badge alerta-{{ exp.alerta_prorroga.clase }}">
+                            {{ exp.fecha_vencimiento_prorroga }} (prórroga)<br>
+                            <small>{{ exp.alerta_prorroga.texto }}</small>
+                        </span>
+                        {% elif exp.fecha_vencimiento_inv and exp.alerta_inv.dias is not none %}
                         <span class="alerta-badge alerta-{{ exp.alerta_inv.clase }}">
                             {{ exp.fecha_vencimiento_inv }}<br>
                             <small>{{ exp.alerta_inv.texto }}</small>
@@ -210,21 +213,20 @@
 
 <!-- ── EXPEDIENTES RECIENTES ─────────────────────────── -->
 <div class="card" style="margin-top:16px">
-    <h3 class="stat-card-title">🕐 Últimos Registrados</h3>
+    <h3 class="stat-card-title">🕐 Últimos Expedientes</h3>
     <div class="table-wrapper" style="box-shadow:none; border:none">
         <table class="data-table">
             <thead>
-                <tr><th>N° Exp.</th><th>Año</th><th>Investigado</th><th>Abogado</th><th>Estado</th><th>Registrado</th><th></th></tr>
+                <tr><th>Expediente</th><th>Disciplinado(s)</th><th>Abogado</th><th>Etapa</th><th>Estado</th><th></th></tr>
             </thead>
             <tbody>
                 {% for exp in recientes %}
                 <tr>
-                    <td class="exp-num"><strong>{{ exp.n_expediente }}</strong></td>
-                    <td>{{ exp.anio }}</td>
+                    <td class="exp-num"><strong>{{ exp.item or (exp.n_expediente ~ '-' ~ exp.anio) }}</strong></td>
                     <td class="td-texto">{{ exp.nombre_investigado or '—' }}</td>
                     <td class="td-texto">{{ exp.abogado_asignado or '—' }}</td>
+                    <td>{{ exp.etapa_actual or '—' }}</td>
                     <td>{{ exp.estado_proceso or '—' }}</td>
-                    <td style="font-size:11px; color:var(--text-muted)">{{ exp.created_at or '—' }}</td>
                     <td><a href="/expediente/{{ exp.id }}" class="btn-sm btn-ver">👁 Ver</a></td>
                 </tr>
                 {% endfor %}
@@ -241,8 +243,8 @@ function abrirModal(tipo, cantidad, filtroParam) {
     var base = '/exportar-filtrado/descargar?' + filtroParam;
     document.getElementById('btn-solo').href  = base;
     document.getElementById('btn-todos').href = base + '&incluir_todos=1';
-    var alertaMap = { vencidos:'vencido', prox30:'proximo30', prox60:'proximo60' };
-    document.getElementById('btn-ver').href   = '/?alerta=' + (alertaMap[tipo] || '');
+    var alertaMap = { vencidos:'vencido', prox30:'proximo', prox60:'proximo60' };
+    document.getElementById('btn-ver').href   = '/expedientes?alerta=' + (alertaMap[tipo] || '');
     document.getElementById('modal-export').style.display = 'flex';
 }
 function cerrarModal() {

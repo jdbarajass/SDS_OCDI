@@ -15,6 +15,8 @@ function exportarExp() {
     var abEl    = form.querySelector('[name="abogado"]');
     var etEl    = form.querySelector('[name="etapa"]');
     var estEl   = form.querySelector('[name="estado"]');
+    var alEl    = form.querySelector('[name="alerta"]');
+    var alerta  = alEl.value;
     var q = qEl.value, anio = anEl.value, mes = mesEl.value;
     var ab = abEl.value, etapa = etEl.value, estado = estEl.value;
 
@@ -25,12 +27,13 @@ function exportarExp() {
     if (mes)    filtros.push(mesEl.options[mesEl.selectedIndex].text);
     if (etapa)  filtros.push('Etapa: ' + etEl.options[etEl.selectedIndex].text);
     if (estado) filtros.push('Estado: ' + estEl.options[estEl.selectedIndex].text);
+    if (alerta) filtros.push('Alerta: ' + alEl.options[alEl.selectedIndex].text);
 
     mostrarToast(filtros);
     window.location.href = '/exportar-filtrado/descargar?q=' + encodeURIComponent(q)
         + '&anio=' + encodeURIComponent(anio) + '&mes=' + encodeURIComponent(mes)
         + '&abogado=' + encodeURIComponent(ab) + '&etapa=' + encodeURIComponent(etapa)
-        + '&estado=' + encodeURIComponent(estado);
+        + '&estado=' + encodeURIComponent(estado) + '&alerta=' + encodeURIComponent(alerta);
 }
 function mostrarToast(filtros) {
     var t = document.createElement('div');
@@ -73,7 +76,7 @@ function mostrarToast(filtros) {
     <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end">
         <div style="flex:1;min-width:200px">
             <label style="font-size:12px;font-weight:600;color:#374151;display:block;margin-bottom:4px">Buscar</label>
-            <input type="text" name="q" value="{{ q }}" placeholder="Expediente, investigado, asunto, radicado..."
+            <input type="text" name="q" value="{{ q }}" placeholder="Expediente (ej. 013-2026), disciplinado, hechos, radicado, quejoso..."
                    class="form-control" style="font-size:13px">
         </div>
         <div style="min-width:120px">
@@ -126,7 +129,8 @@ function mostrarToast(filtros) {
             <select name="alerta" class="form-control" style="font-size:12px">
                 <option value="">— Todas —</option>
                 <option value="vencido" {% if alerta=='vencido' %}selected{% endif %}>🔴 Vencidos</option>
-                <option value="proximo" {% if alerta=='proximo' %}selected{% endif %}>🟡 Próximos</option>
+                <option value="proximo" {% if alerta=='proximo' %}selected{% endif %}>🟡 Próximos (≤30 días háb.)</option>
+                <option value="proximo60" {% if alerta=='proximo60' %}selected{% endif %}>🟠 31–60 días háb.</option>
                 <option value="vigente"  {% if alerta=='vigente'  %}selected{% endif %}>🟢 Vigentes</option>
             </select>
         </div>
@@ -148,6 +152,7 @@ function mostrarToast(filtros) {
     {% if estado %}<span style="background:#fce7f3;color:#9d174d;padding:3px 10px;border-radius:12px;font-size:12px;font-weight:600">📌 {{ estado }}</span>{% endif %}
     {% if alerta == 'vencido' %}<span style="background:#fee2e2;color:#991b1b;padding:3px 10px;border-radius:12px;font-size:12px;font-weight:600">🔴 Vencidos</span>{% endif %}
     {% if alerta == 'proximo' %}<span style="background:#fef3c7;color:#92400e;padding:3px 10px;border-radius:12px;font-size:12px;font-weight:600">🟡 Próximos</span>{% endif %}
+    {% if alerta == 'proximo60' %}<span style="background:#ffedd5;color:#9a3412;padding:3px 10px;border-radius:12px;font-size:12px;font-weight:600">🟠 31–60 días hábiles</span>{% endif %}
     {% if alerta == 'vigente'  %}<span style="background:#d1fae5;color:#065f46;padding:3px 10px;border-radius:12px;font-size:12px;font-weight:600">🟢 Vigentes</span>{% endif %}
 </div>
 {% endif %}
@@ -164,65 +169,53 @@ function mostrarToast(filtros) {
     <thead>
         <tr>
             <th style="width:32px;text-align:center">#</th>
-            <th style="min-width:60px;text-align:center">N. EXP.</th>
-            <th style="min-width:55px;text-align:center">AÑO</th>
+            <th style="min-width:86px;text-align:center">EXPEDIENTE</th>
             <th style="min-width:150px">ABOGADO</th>
-            <th style="min-width:220px">ASUNTO</th>
-            <th style="min-width:160px">INVESTIGADO</th>
-            <th style="min-width:140px;text-align:center">ETAPA ACTUAL</th>
-            <th style="min-width:130px;text-align:center">ESTADO</th>
-            <th style="min-width:96px;text-align:center">VENC. IND.</th>
-            <th style="min-width:96px;text-align:center">VENC. INV.</th>
-            <th style="min-width:96px;text-align:center">PRESCRIPCIÓN</th>
+            <th style="min-width:220px">DESCRIPCIÓN DE LOS HECHOS</th>
+            <th style="min-width:150px">DISCIPLINADO(S)</th>
+            <th style="min-width:130px;text-align:center">ETAPA</th>
+            <th style="min-width:120px;text-align:center">ESTADO</th>
+            <th style="min-width:90px;text-align:center" title="Vencimiento indagación previa (6 meses desde el auto de apertura)">VENC. IND.</th>
+            <th style="min-width:90px;text-align:center" title="Vencimiento investigación (6 meses) o de su prórroga">VENC. INV. / PRÓRR.</th>
+            <th style="min-width:90px;text-align:center" title="≈ = aproximado (la fecha solo tiene año o mes)">PRESCRIPCIÓN</th>
             <th style="width:72px;text-align:center">Acciones</th>
         </tr>
     </thead>
     <tbody>
+    {% macro chip(a) -%}
+        {% if a.dias is not none %}
+        <span class="semaforo sem-{{ a.clase }}" title="{{ a.texto }}">
+            {% if a.clase == 'vencido' %}🔴{% elif a.clase == 'proximo' %}🟡{% else %}🟢{% endif %}
+            {% if a.aprox %}≈{% endif %}{{ a.dias }}d
+        </span>
+        {% else %}<span class="semaforo sem-sin-plazo" title="{{ a.texto }}">—</span>{% endif %}
+    {%- endmacro %}
     {% for r in rows %}
     <tr>
-        <td style="text-align:center;color:#9ca3af;font-size:11px">{{ loop.index + (page-1)*50 }}</td>
-        <td style="text-align:center;font-weight:800;color:#0d3060;font-size:15px">{{ r.n_expediente or '—' }}</td>
-        <td style="text-align:center;color:#374151">{{ r.anio or '—' }}</td>
-        <td style="font-size:12px;font-weight:600;color:#0d3060">{{ r.abogado_asignado or '—' }}</td>
-        <td style="font-size:12px;color:#1e293b;line-height:1.4">
-            {% if r.asunto %}{{ r.asunto[:80] }}{% if r.asunto|length > 80 %}…{% endif %}{% else %}—{% endif %}
+        <td style="text-align:center;color:#9ca3af;font-size:11px">{{ loop.index + (page-1)*por_pagina }}</td>
+        <td style="text-align:center;font-weight:800;color:#0d3060;font-size:14px;white-space:nowrap">
+            {{ r.item or ((r.n_expediente or '—') ~ '-' ~ (r.anio or '')) }}
+            <div style="font-size:10px;font-weight:600;color:#94a3b8">{{ r.tipo_expediente or '' }}</div>
         </td>
-        <td style="font-size:12px;color:#374151">{{ r.nombre_investigado or '—' }}</td>
+        <td style="font-size:12px;font-weight:600;color:#0d3060">{{ r.abogado_asignado or '—' }}</td>
+        <td style="font-size:12px;color:#1e293b;line-height:1.4" title="{{ r.asunto or '' }}">
+            {% if r.asunto %}{{ r.asunto[:90] }}{% if r.asunto|length > 90 %}…{% endif %}{% else %}—{% endif %}
+        </td>
+        <td style="font-size:12px;color:#374151">{{ (r.nombre_investigado or '—')[:70] }}</td>
         <td style="text-align:center">
             {% if r.etapa_actual %}
             <span style="background:#ede9fe;color:#5b21b6;padding:2px 7px;border-radius:9px;font-size:11px;font-weight:700">{{ r.etapa_actual }}</span>
             {% else %}—{% endif %}
         </td>
-        <td style="text-align:center;font-size:11px;font-weight:600;color:#374151">
-            {% if r.estado_proceso %}{{ r.estado_proceso[:22] }}{% if r.estado_proceso|length > 22 %}…{% endif %}{% else %}—{% endif %}
+        <td style="text-align:center;font-size:11px;font-weight:600;color:#374151" title="{{ r.estado_proceso or '' }}">
+            {% if r.estado_proceso %}{{ r.estado_proceso[:24] }}{% if r.estado_proceso|length > 24 %}…{% endif %}{% else %}—{% endif %}
         </td>
+        <td style="text-align:center">{{ chip(r.alerta_ind) }}</td>
         <td style="text-align:center">
-            {% set a = r.alerta_ind %}
-            {% if a.dias is not none %}
-            <span class="semaforo sem-{{ a.clase }}" title="{{ a.texto }}">
-                {% if a.clase == 'vencido' %}🔴{% elif a.clase == 'proximo' %}🟡{% else %}🟢{% endif %}
-                {{ a.dias }}d
-            </span>
-            {% else %}<span class="semaforo sem-sin-plazo">—</span>{% endif %}
+            {% if r.alerta_prorroga.dias is not none %}{{ chip(r.alerta_prorroga) }}<div style="font-size:9px;color:#64748b;font-weight:700">PRÓRROGA</div>
+            {% else %}{{ chip(r.alerta_inv) }}{% endif %}
         </td>
-        <td style="text-align:center">
-            {% set a = r.alerta_inv %}
-            {% if a.dias is not none %}
-            <span class="semaforo sem-{{ a.clase }}" title="{{ a.texto }}">
-                {% if a.clase == 'vencido' %}🔴{% elif a.clase == 'proximo' %}🟡{% else %}🟢{% endif %}
-                {{ a.dias }}d
-            </span>
-            {% else %}<span class="semaforo sem-sin-plazo">—</span>{% endif %}
-        </td>
-        <td style="text-align:center">
-            {% set a = r.alerta_prescripcion %}
-            {% if a.dias is not none %}
-            <span class="semaforo sem-{{ a.clase }}" title="{{ a.texto }}">
-                {% if a.clase == 'vencido' %}🔴{% elif a.clase == 'proximo' %}🟡{% else %}🟢{% endif %}
-                {{ a.dias }}d
-            </span>
-            {% else %}<span class="semaforo sem-sin-plazo">—</span>{% endif %}
-        </td>
+        <td style="text-align:center">{{ chip(r.alerta_prescripcion) }}</td>
         <td style="text-align:center;white-space:nowrap">
             <a href="/expediente/{{ r.id }}" title="Ver detalle" style="color:#1B4F8A;margin-right:4px;font-size:16px">👁️</a>
             <a href="/expediente/{{ r.id }}/editar" title="Editar" style="color:#d97706;font-size:16px">✏️</a>

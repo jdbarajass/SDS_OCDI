@@ -49,6 +49,15 @@ _ETIQUETAS = {
     "numero_placa_fisica": "Placa", "id_placa": "Placa (ID)", "numero_serial": "Serial",
     "equipo_descripcion": "Equipo", "_seguimiento": "Seguimiento mensual",
     "_radicados_salida": "Radicados de salida", "_comunicaciones": "Comunicaciones",
+    # Base Expedientes (v5.7 — nombres del Excel oficial)
+    # (solo columnas que no existen en otros módulos: la etiqueta es global)
+    "item": "Expediente (ITEM)",
+    "nombre_investigado": "Disciplinado(s)", "perfil_investigado": "Cargo del disciplinado",
+    "entidad_origen": "Entidad remitente", "medio_ingreso": "Canal de ingreso",
+    "tipo_conducta": "Tipo de conducta", "descripcion_tipologia": "Descripción tipologías",
+    "responsable_maltrato": "Responsable del maltrato", "fecha_hechos_obs": "Fecha de los hechos",
+    "fecha_posible_prescripcion": "Fecha posible prescripción",
+    "descripcion_cargos": "Cargos formulados",
 }
 
 
@@ -162,7 +171,8 @@ FUENTES = [
         "sql": "SELECT * FROM expedientes WHERE eliminado_en IS NULL",
         "hijos": [("_seguimiento", "SELECT expediente_id AS pid, descripcion AS v FROM seguimiento_mensual")],
         "link": lambda r, u: f"/expediente/{r['id']}",
-        "nombre": lambda r: f"Expediente {_f(r.get('n_expediente')) or '—'}" + (f" / {r['anio']}" if _f(r.get('anio')) else ""),
+        "nombre": lambda r: (f"Expediente {_f(r.get('item'))}" if _f(r.get("item")) else
+                             f"Expediente {_f(r.get('n_expediente')) or '—'}" + (f" / {r['anio']}" if _f(r.get('anio')) else "")),
         "sub": lambda r: " · ".join(x for x in [_f(r.get("n_radicado")), _f(r.get("nombre_investigado")),
                                                _f(r.get("quejoso")), _f(r.get("etapa_actual"))] if x),
     },
@@ -194,7 +204,8 @@ FUENTES = [
                    "COALESCE(radicado_respuesta,'') || ' ' || COALESCE(responsable,'') || ' ' || "
                    "COALESCE(observaciones,'') AS v FROM exp_comunicaciones")],
         "link": lambda r, u: f"/digitales/{r['id']}",
-        "nombre": lambda r: f"Expediente {_f(r.get('n_expediente')) or '—'}" + (f" / {r['anio']}" if _f(r.get('anio')) else ""),
+        "nombre": lambda r: (f"Expediente {_f(r.get('item'))}" if _f(r.get("item")) else
+                             f"Expediente {_f(r.get('n_expediente')) or '—'}" + (f" / {r['anio']}" if _f(r.get('anio')) else "")),
         "sub": lambda r: " · ".join(x for x in [_f(r.get("abogado")), _f(r.get("etapa"))] if x),
     },
     {

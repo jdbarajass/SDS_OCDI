@@ -25,7 +25,7 @@ Si el disco del servidor se daña, todo lo que esté solo en ese disco se pierde
   - No la guardes en la misma carpeta de Google Drive de los backups: así quien acceda al Drive no puede abrir los datos.
 - [ ] **Acceso a la cuenta de Google** donde está la carpeta de backups (usuario, contraseña y verificación en dos pasos).
 - [ ] **Contraseña del usuario `Admin`** de la plataforma. Viaja dentro del backup y se restaura sola, pero hay que conocerla para entrar.
-- [ ] Este documento: está en GitHub (https://github.com/jdbarajass/SDS_OCDI/blob/main/RESTAURACION.md).
+- [ ] Este documento: está en GitHub (https://github.com/jdbarajass/SDS_OCDI/blob/main/docs/RESTAURACION.md).
 
 ---
 

@@ -1,17 +1,19 @@
-from fastapi import APIRouter, Request, Form
-from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
+from fastapi import APIRouter, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse, JSONResponse
 from pathlib import Path
 from app.template_utils import make_templates
 from datetime import date, datetime as _dt
 from calendar import monthrange
-from typing import Optional
 import json
 import io
+import re
 import sqlite3
+import unicodedata
 
 from app.database import get_db, calcular_alerta, row_to_dict
 from app.auth_utils import puede_escribir as _pw, puede_importar as _pi, registrar_log, historial_registro, ROLES_SUPERUSUARIO
 from app.dias_habiles import festivos_iso_rango
+from app.fechas_libres import interpretar_fecha_libre, formatear_fecha_excel
 
 _MOD = "expedientes"
 _ROOT = Path(__file__).parent.parent.parent
@@ -20,11 +22,14 @@ router = APIRouter()
 templates = make_templates(str(Path(__file__).parent.parent / "templates"))
 
 # ── Datos estáticos ────────────────────────────────────────────────────────────
+# v5.7 (2026-11-26): listas alineadas con el Excel oficial "BASE EXPEDIENTES 2026"
+# que la oficina terminó de actualizar a mano (308 expedientes 2023-2026).
 
 MESES = ["ENERO","FEBRERO","MARZO","ABRIL","MAYO","JUNIO",
          "JULIO","AGOSTO","SEPTIEMBRE","OCTUBRE","NOVIEMBRE","DICIEMBRE"]
 
-MEDIOS_INGRESO = ["SDQS", "CORREO ELECTRONICO", "OFICIO", "VERBAL", "RADICADO", "OTRO"]
+# "Canal de ingreso del proceso" en el Excel oficial.
+MEDIOS_INGRESO = ["OFICIO", "SDQS", "CORREO ELECTRONICO", "OFICIO SDQS", "VERBAL", "RADICADO", "OTRO"]
 
 ABOGADOS = [
     "MABEL GICELLA HURTADO SANCHEZ",
@@ -38,20 +43,50 @@ ABOGADOS = [
     "CARMEN ROSA AVILA ROBLES",
 ]
 
+# Nombres cortos o mal digitados del Excel → nombre oficial (igual que en
+# Usuarios y Permisos). Los espacios dobles se colapsan aparte.
+ABOGADO_ALIAS = {
+    "JANIK DE LA HOZ": "JANIK HERNANDO DE LA HOZ RIOS",
+    "JANIK HERNANDO DE LA HOZ": "JANIK HERNANDO DE LA HOZ RIOS",
+    "MARA LUCIA UCROS": "MARA LUCIA UCROS MERLANO",
+    "CARLOS PARRA": "CARLOS ALFONSO PARRA MALAVER",
+    "CESAR RODRIGUEZ": "CESAR IVAN RODRIGUEZ DAMIAN",
+    "DAVID MORALES": "DAVID FELIPE MORALES NOGUERA",
+    "MABEL HURTADO": "MABEL GICELLA HURTADO SANCHEZ",
+    "RODOLFO CARRILLO": "RODOLFO CARRILLO QUINTERO",
+    "LUZ ALBA FARFAN": "LUZ ALBA FARFAN CASALLAS",
+    "CARMEN AVILA": "CARMEN ROSA AVILA ROBLES",
+}
+
 TIPOS_EXPEDIENTE = ["FISICO", "ELECTRONICO"]
 
+# Ley 1952 de 2019: la forma de la conducta define desde cuándo corre la prescripción.
+TIPOS_CONDUCTA = [
+    "CONDUCTA INSTANTÁNEA",
+    "CONDUCTA PERMANENTE O CONTINUADA",
+    "CONDUCTA OMISIVA",
+    "N/A",
+]
+
+# Sugerencias (datalist) para "Cargo del disciplinado" — es texto libre porque
+# en la base real hay cargos compuestos y descripciones largas.
 PERFILES_INVESTIGADO = [
     "ALMACENISTA GENERAL", "ASESOR", "AUXILIAR ADMINISTRATIVO", "AUXILIAR ÁREA SALUD",
-    "AUXILIAR DE SERVICIOS GENERALES", "CONDUCTOR", "DIRECTOR", "JEFE DE OFICINA",
-    "MÉDICO GENERAL", "PROFESIONAL ESPECIALIZADO", "PROFESIONAL ESPECIALIZADO ÁREA SALUD",
-    "PROFESIONAL UNIVERSITARIO", "PROFESIONAL UNIVERSITARIO ÁREA SALUD", "SECRETARIO",
-    "SECRETARIO EJECUTIVO", "SUBDIRECTOR", "SUBSECRETARIO DE DESPACHO",
+    "AUXILIAR DE SERVICIOS GENERALES", "CONDUCTOR", "DIRECTIVO", "DIRECTOR", "DIRECTOR OPERATIVO",
+    "JEFE DE OFICINA", "MÉDICO GENERAL", "PROFESIONAL ESPECIALIZADO",
+    "PROFESIONAL ESPECIALIZADO ÁREA SALUD", "PROFESIONAL UNIVERSITARIO",
+    "PROFESIONAL UNIVERSITARIO ÁREA SALUD", "SECRETARIO", "SECRETARIO EJECUTIVO",
+    "SUBDIRECTOR", "SUBDIRECTOR OPERATIVO", "SUBSECRETARIO DE DESPACHO",
     "TÉCNICO ÁREA SALUD", "TÉCNICO OPERATIVO", "TESORERO GENERAL",
 ]
 
-TIEMPOS_PRORROGA = ["1", "3", "6"]
+TIEMPOS_PRORROGA = ["1", "2", "3", "4", "5", "6"]
+MESES_PRORROGA_DEFECTO = 6   # si no se indica el tiempo, igual que el Excel (+180 días ≈ 6 meses)
 
-ETAPAS = ["INDAGACIÓN PREVIA", "INVESTIGACIÓN DISCIPLINARIA"]
+OPCIONES_PRORROGA = ["SI", "NO", "N/A"]
+
+# Mismos valores (sin tildes) que trae el Excel oficial y que ya había en la BD.
+ETAPAS = ["INDAGACION PREVIA", "INVESTIGACION DISCIPLINARIA", "AUTO DE CARGOS"]
 
 ESTADOS = [
     "ABIERTO", "AUTO DE ARCHIVO", "ACUMULADO", "INCORPORADO",
@@ -64,18 +99,145 @@ ESTADOS = [
     "PLIEGO DE CARGOS",
 ]
 
-# Estados que cierran el expediente: a partir de aquí los plazos dejan de "correr".
-# Fuente única de verdad — usada por _enriquecer() para que TODAS las vistas
-# (lista, dashboard, detalle, exportar-filtrado) coincidan en qué cuenta como "vencido".
+# Estados que cierran el expediente para la OCDI: a partir de aquí los plazos
+# dejan de "correr". Fuente única de verdad — usada por _enriquecer() para que
+# TODAS las vistas (lista, dashboard, portal, exportar) coincidan.
+# Además de estos, cualquier estado "TRASLADADO - ..." también cierra (el
+# expediente salió de la competencia de la oficina).
 ESTADOS_CERRADOS = {"AUTO DE ARCHIVO", "ACUMULADO", "INCORPORADO"}
 
 ENTIDADES_SUGERIDAS = [
-    "SDQS", "PERSONERIA DE BOGOTA", "PERSONA PARTICULAR", "ANONIMO", "CONTRALORIA",
+    "INFORME SERVIDOR PUBLICO", "PERSONERIA DE BOGOTA", "PERSONA PARTICULAR",
+    "PROCURADURIA GENERAL DE LA NACION", "PROCURADURIA PRIMERA DISTRITAL",
+    "CONTRALORIA GENERAL DE LA NACION", "VEEDURIA DISTRITAL DELEGADA",
+    "DEFENSORIA DEL PUEBLO", "SUBRED SUR", "ASSESALUD", "SDQS", "ANONIMO",
 ]
 
 VALORES_SUGERIDOS = [
     "HONESTIDAD", "RESPETO", "COMPROMISO", "DILIGENCIA",
-    "JUSTICIA", "ALTRUISMO", "TODOS",
+    "JUSTICIA", "TRANSPARENCIA", "ALTRUISMO", "TODOS",
+]
+
+# ── Campos editables desde el formulario ───────────────────────────────────────
+# Un solo listado para crear y editar (antes había dos copias que podían
+# desincronizarse). Los campos legados que ya no tienen casilla en el formulario
+# (fecha_apertura_expediente, fecha_hechos, fecha/n° auto última actuación de
+# indagación e investigación) NO están aquí: editar un expediente no los borra.
+CAMPOS_FORM = [
+    "n_expediente", "anio", "item", "mes", "tipo_expediente", "medio_ingreso",
+    "n_radicado", "fecha_radicado", "fecha_reparto", "abogado_asignado", "impedimento",
+    "entidad_origen", "quejoso", "asunto", "tipo_conducta",
+    "fecha_hechos_obs", "fecha_posible_prescripcion",
+    "etapa_actual",
+    "fecha_auto_apertura_ind", "numero_auto_apertura_ind",
+    "fecha_apertura_investigacion", "numero_auto_apertura_inv",
+    "nombre_investigado", "cedula", "perfil_investigado", "area_origen_investigado",
+    "tipologia", "descripcion_tipologia",
+    "relacionado_siniestro", "responsable_siniestro",
+    "relacionado_maltrato", "responsable_maltrato",
+    "relacionado_corrupcion", "valores_institucionales",
+    "prorroga", "numero_auto_prorroga", "fecha_prorroga", "tiempo_prorroga",
+    "ultima_actuacion", "fecha_ultimo_impulso",
+    "numero_auto_traslado", "fecha_auto_traslado",
+    "descripcion_cargos", "numero_auto_pliego_cargos", "fecha_auto_pliego_cargos",
+    "numero_auto_acumulacion", "fecha_auto_acumulacion", "expediente_acumula",
+    "numero_auto_archivo", "fecha_auto_archivo",
+    "estado_proceso", "observaciones",
+]
+
+# ── Formato oficial del Excel (exportar / importar) ────────────────────────────
+# (bloque, encabezado, campo, tipo) en el MISMO orden de columnas del Excel
+# "BASE EXPEDIENTES 2026" que maneja la oficina; al final, las columnas propias
+# del sistema. tipo: texto | entero | fecha | fecha_libre | calc
+#   - fecha:       se exporta como fecha real de Excel (dd/mm/aaaa).
+#   - fecha_libre: el Excel la trae como texto libre ("AÑO 2023", "2026-2027"):
+#                  se guarda y exporta como texto, sin forzar formato de fecha.
+#   - calc:        la calcula el sistema (vencimientos/semaforos); el importador
+#                  la ignora.
+COLUMNAS_EXCEL = [
+    ("identificacion", "N. Expediente", "n_expediente", "texto"),
+    ("identificacion", "AÑO", "anio", "entero"),
+    ("identificacion", "ITEM", "item", "texto"),
+    ("identificacion", "MES", "mes", "texto"),
+    ("identificacion", "TIPO DE EXPEDIENTE", "tipo_expediente", "texto"),
+    ("identificacion", "CANAL DE INGRESO DE PROCESO", "medio_ingreso", "texto"),
+    ("identificacion", "N. RADICADO COMUNICACIÓN INICIAL", "n_radicado", "texto"),
+    ("identificacion", "FECHA RADICADO COMUNICACIÓN", "fecha_radicado", "fecha"),
+    ("identificacion", "FECHA DE REPARTO", "fecha_reparto", "fecha"),
+    ("asunto", "CONDUCTA INSTANTANEA/CONDUCTA PERMANENTE O CONTINUADA/ CONDUCTA OMISIVA", "tipo_conducta", "texto"),
+    ("identificacion", "NOMBRE ABOGADO RESPONSABLE", "abogado_asignado", "texto"),
+    ("partes", "ENTIDAD REMITENTE", "entidad_origen", "texto"),
+    ("partes", "QUEJOSO Y /O INFORMANTE", "quejoso", "texto"),
+    ("asunto", "Descripción clara y detallada de los hechos", "asunto", "texto"),
+    ("identificacion", "IMPEDIMENTO", "impedimento", "texto"),
+    ("identificacion", "ETAPA PROCESAL ACTUAL", "etapa_actual", "texto"),
+    ("indagacion", "FECHA DE APERTURA INDAGACION PREVIA", "fecha_auto_apertura_ind", "fecha"),
+    ("indagacion", "NUMERO DE  AUTO DE APERTURA INDAGACION PREVIA", "numero_auto_apertura_ind", "texto"),
+    ("indagacion", "FECHA DE VENCIMIENTO INDAGACION PREVIA", "fecha_vencimiento_ind", "calc"),
+    ("investigacion", "FECHA APERTURA INVESTIGACION  DISCIPLINARIA", "fecha_apertura_investigacion", "fecha"),
+    ("investigacion", "NUMERO DE  AUTO DE APERTURA INVESTIGACION DISCIPLINARIA", "numero_auto_apertura_inv", "texto"),
+    ("investigacion", "FECHA DE VENCIMIENTO INVESTIGACION  DISCIPLINARIA", "fecha_vencimiento_inv", "calc"),
+    ("partes", "NOMBRES COMPLETOS DE LOS DISCIPLINADOS", "nombre_investigado", "texto"),
+    ("partes", "NUMERO DE IDENTIFICACION DEL DISCIPLINADO", "cedula", "texto"),
+    ("partes", "CARGO DEL DISCIPLINADO", "perfil_investigado", "texto"),
+    ("asunto", "TIPOLOGIA DISCIPLINARIA", "tipologia", "texto"),
+    ("asunto", "DESCRIPCION TIPOLOGIAS ESPECIFICAS DEL CASO", "descripcion_tipologia", "texto"),
+    ("asunto", "RELACIONADO CON SINIESTRO O PERDIDA", "relacionado_siniestro", "texto"),
+    ("asunto", "PRESUNTO RESPONSABLE SINIESTRO", "responsable_siniestro", "texto"),
+    ("asunto", "RELACIONADO CON MALTRATO", "relacionado_maltrato", "texto"),
+    ("asunto", "PRESUNTO RESPONSABLE DEL MALTRATO", "responsable_maltrato", "texto"),
+    ("asunto", "RELACIONADO CON  HECHO DE CORRUPCION", "relacionado_corrupcion", "texto"),
+    ("asunto", "VALORES INSTITUCIONALES AFECTADO", "valores_institucionales", "texto"),
+    ("asunto", "FECHA DE LOS HECHOS", "fecha_hechos_obs", "fecha_libre"),
+    ("asunto", "FECHA POSIBLE PRESCRIPCION", "fecha_posible_prescripcion", "fecha_libre"),
+    ("investigacion", "PRORROGA SI/NO", "prorroga", "texto"),
+    ("investigacion", "NUMERO DE AUTO DE PRORROGA", "numero_auto_prorroga", "texto"),
+    ("investigacion", "FECHA DE PRORROGA (DD/MM/AA)", "fecha_prorroga", "fecha"),
+    ("investigacion", "VENCIMIENTO DE FECHA DE PRORROGA", "fecha_vencimiento_prorroga", "calc"),
+    ("cierre", "ULTIMA ACTUACION PROCESAL", "ultima_actuacion", "texto"),
+    ("cierre", "FECHA DE ULTIMO IMPULSO PROCESAL", "fecha_ultimo_impulso", "fecha"),
+    ("cierre", "NUMERO AUTO DE TRASLADO", "numero_auto_traslado", "texto"),
+    ("cierre", "FECHA AUTO TRASLADO", "fecha_auto_traslado", "fecha"),
+    ("cierre", "DESCRIPCIÓN CLARA Y DETALLADA DE LOS CARGOS FORMULADOS", "descripcion_cargos", "texto"),
+    ("cierre", "NUMERO AUTO DE PLIEGO DE CARGOS", "numero_auto_pliego_cargos", "texto"),
+    ("cierre", "FECHA AUTO DE PLIEGO DE CARGOS", "fecha_auto_pliego_cargos", "fecha"),
+    ("cierre", "NUMERO AUTO DE ACUMULACION", "numero_auto_acumulacion", "texto"),
+    ("cierre", "FECHA DE  AUTO DE ACUMULACION", "fecha_auto_acumulacion", "fecha"),
+    ("cierre", "NUMERO DEL EXPEDIENTE AL CUAL SE ACUMULA", "expediente_acumula", "texto"),
+    ("cierre", "NUMERO AUTO DE ARCHIVO", "numero_auto_archivo", "texto"),
+    ("cierre", "FECHA AUTO ARCHIVO", "fecha_auto_archivo", "fecha"),
+    ("identificacion", "ESTADO FINAL DEL PROCESO", "estado_proceso", "texto"),
+    # ── Columnas propias del sistema (no existían en el Excel oficial) ──
+    ("partes", "ÁREA ORIGEN DEL DISCIPLINADO", "area_origen_investigado", "texto"),
+    ("investigacion", "TIEMPO PRÓRROGA (MESES)", "tiempo_prorroga", "texto"),
+    ("cierre", "OBSERVACIONES", "observaciones", "texto"),
+    ("semaforos", "SEMÁFORO INDAGACIÓN PREVIA", "_sem_ind", "calc"),
+    ("semaforos", "SEMÁFORO INVESTIGACIÓN", "_sem_inv", "calc"),
+    ("semaforos", "SEMÁFORO PRÓRROGA", "_sem_prorroga", "calc"),
+    ("semaforos", "FECHA PRESCRIPCIÓN (calc.)", "fecha_prescripcion", "calc"),
+    ("semaforos", "SEMÁFORO PRESCRIPCIÓN", "_sem_prescripcion", "calc"),
+]
+BLOQUES_EXPORT = ["identificacion", "partes", "asunto", "indagacion", "investigacion", "cierre", "semaforos"]
+
+# Campos de fecha "estricta" (incluye los legados) y de fecha en texto libre.
+CAMPOS_FECHA = {c for _, _, c, t in COLUMNAS_EXCEL if t == "fecha"} | {
+    "fecha_apertura_expediente", "fecha_ultima_act_indagacion", "fecha_ultima_act_investigacion",
+}
+CAMPOS_FECHA_LIBRE = {"fecha_hechos_obs", "fecha_posible_prescripcion", "fecha_hechos"}
+
+# Columnas nuevas v5.7 — las usa también backup.py (Backup General y ZIP),
+# que las agrega AL FINAL de su hoja para que los backups viejos sigan cargando.
+CAMPOS_V57 = [
+    ("ITEM", "item"),
+    ("FECHA DE REPARTO", "fecha_reparto"),
+    ("TIPO DE CONDUCTA", "tipo_conducta"),
+    ("DESCRIPCIÓN TIPOLOGÍAS", "descripcion_tipologia"),
+    ("RESPONSABLE MALTRATO", "responsable_maltrato"),
+    ("FECHA POSIBLE PRESCRIPCIÓN", "fecha_posible_prescripcion"),
+    ("PRÓRROGA SI/NO", "prorroga"),
+    ("ÚLTIMA ACTUACIÓN PROCESAL", "ultima_actuacion"),
+    ("FECHA ÚLTIMO IMPULSO PROCESAL", "fecha_ultimo_impulso"),
+    ("DESCRIPCIÓN CARGOS FORMULADOS", "descripcion_cargos"),
 ]
 
 # ── Caché de JSON ──────────────────────────────────────────────────────────────
@@ -108,7 +270,15 @@ def _get_entidades():
     return _entidades_cache
 
 
-# ── Helpers de fecha y semáforo ────────────────────────────────────────────────
+# ── Helpers de texto y fecha ───────────────────────────────────────────────────
+
+def _norm_txt(s) -> str:
+    """Mayúsculas, sin tildes y sin espacios sobrantes — para comparar valores."""
+    if s is None:
+        return ""
+    s = "".join(c for c in unicodedata.normalize("NFD", str(s)) if unicodedata.category(c) != "Mn")
+    return re.sub(r"\s+", " ", s).strip().upper()
+
 
 def _safe_date(s) -> date | None:
     """Acepta 'YYYY-MM-DD' y también 'YYYY-MM-DD HH:MM:SS' (legacy de importaciones anteriores)."""
@@ -136,66 +306,136 @@ def _add_years(d: date, years: int) -> date:
 
 
 def _parse_flexible_date(s: str) -> date | None:
-    if not s:
-        return None
-    s = s.strip()
-    if len(s) == 4 and s.isdigit():
-        try:
-            return date(int(s), 1, 1)
-        except ValueError:
-            return None
-    elif len(s) == 7 and s[4] == "-":
-        try:
-            return date(int(s[:4]), int(s[5:]), 1)
-        except ValueError:
-            return None
-    else:
-        try:
-            return date.fromisoformat(s)
-        except ValueError:
-            return None
+    """Compatibilidad: 'AAAA', 'AAAA-MM' o 'AAAA-MM-DD'. Para texto libre en
+    español usar app.fechas_libres.interpretar_fecha_libre."""
+    d, _exacta = interpretar_fecha_libre(s)
+    return d
+
+
+# ── Semáforos ──────────────────────────────────────────────────────────────────
+
+def _no_aplica(texto: str) -> dict:
+    return {"dias": None, "clase": "sin-plazo", "texto": texto}
+
+
+def _expediente_cerrado(exp: dict) -> bool:
+    estado = _norm_txt(exp.get("estado_proceso"))
+    return estado in ESTADOS_CERRADOS or estado.startswith("TRASLADADO")
+
+
+def calcular_prescripcion(fecha_posible_prescripcion, fecha_hechos, tipo_conducta) -> dict:
+    """Fecha de prescripción para el semáforo (ver app/fechas_libres.py).
+
+    1. Si el abogado registró "FECHA POSIBLE PRESCRIPCIÓN", manda esa.
+    2. Si no, FECHA DE LOS HECHOS + 5 años. Cuando los hechos mencionan varias
+       fechas, para conducta permanente/continuada u omisiva se toma la última
+       (la prescripción corre desde el último acto / cuando cesa el deber de
+       actuar); para instantánea, la primera.
+    Si el texto solo trae año o mes, la fecha es aproximada (inicio del periodo).
+    """
+    d, exacta = interpretar_fecha_libre(fecha_posible_prescripcion, "primera")
+    if d:
+        return {"fecha": d.isoformat(), "exacta": exacta, "fuente": "Fecha posible prescripción registrada"}
+    conducta = _norm_txt(tipo_conducta)
+    preferir = "ultima" if ("PERMANENTE" in conducta or "CONTINUADA" in conducta or "OMISIVA" in conducta) else "primera"
+    dh, exacta = interpretar_fecha_libre(fecha_hechos, preferir)
+    if dh:
+        return {"fecha": _add_years(dh, 5).isoformat(), "exacta": exacta, "fuente": "Fecha de los hechos + 5 años"}
+    return {"fecha": None, "exacta": False, "fuente": None}
+
+
+def _alerta_prescripcion(presc: dict) -> dict:
+    alerta = calcular_alerta(presc["fecha"])
+    if alerta["dias"] is not None and not presc["exacta"]:
+        alerta["aprox"] = True
+        alerta["texto"] = "≈ " + alerta["texto"] + " (aprox.)"
+    return alerta
 
 
 def _enriquecer(exp: dict) -> dict:
-    # VENCIMIENTO ETAPA INDAGACIÓN = 6 meses desde FECHA DEL AUTO
+    """Calcula vencimientos y semáforos (días hábiles Colombia). Plazos de la
+    Ley 1952 de 2019: indagación previa 6 meses desde el auto de apertura;
+    investigación 6 meses desde su apertura; prórroga = fecha de prórroga +
+    tiempo de prórroga (6 meses si no se indicó, como el Excel oficial).
+
+    Cada semáforo solo "corre" mientras el expediente está en esa etapa: un
+    expediente que ya pasó a investigación no se reporta como vencido en
+    indagación, y si la investigación tiene prórroga manda la prórroga."""
+    etapa = _norm_txt(exp.get("etapa_actual"))
+    tiene_inv = bool(_safe_date(exp.get("fecha_apertura_investigacion")))
+    en_ip = etapa.startswith("INDAGACION") or (not etapa and not tiene_inv)
+    en_id = etapa.startswith("INVESTIGACION") or (not etapa and tiene_inv)
+
+    # INDAGACIÓN PREVIA = 6 meses desde la fecha del auto de apertura
     d = _safe_date(exp.get("fecha_auto_apertura_ind"))
     fv_ind = _add_months(d, 6).isoformat() if d else None
     exp["fecha_vencimiento_ind"] = fv_ind
-    exp["alerta_ind"] = calcular_alerta(fv_ind)
+    if not fv_ind:
+        exp["alerta_ind"] = _no_aplica("Sin plazo")
+    elif en_ip:
+        exp["alerta_ind"] = calcular_alerta(fv_ind)
+    else:
+        exp["alerta_ind"] = _no_aplica("Etapa superada")
 
-    # PRESCRIPCION = 5 años desde FECHA DE LOS HECHOS
-    d_hechos = _parse_flexible_date(exp.get("fecha_hechos") or "")
-    fv_presc = _add_years(d_hechos, 5).isoformat() if d_hechos else None
-    exp["fecha_prescripcion"] = fv_presc
-    exp["alerta_prescripcion"] = calcular_alerta(fv_presc)
-
-    # VENCIMIENTO ETAPA INVESTIGACIÓN = 6 meses desde FECHA APERTURA INVESTIGACION
+    # INVESTIGACIÓN DISCIPLINARIA = 6 meses desde la apertura
     d = _safe_date(exp.get("fecha_apertura_investigacion"))
     fv_inv = _add_months(d, 6).isoformat() if d else None
     exp["fecha_vencimiento_inv"] = fv_inv
-    exp["alerta_inv"] = calcular_alerta(fv_inv)
 
-    # VENCIMIENTO PRORROGA = FECHA DE PRORROGA + TIEMPO PRORROGA meses
+    # PRÓRROGA = fecha de prórroga + tiempo (meses)
     fv_prorr = None
     d_prorr = _safe_date(exp.get("fecha_prorroga"))
-    if d_prorr and exp.get("tiempo_prorroga"):
+    if d_prorr:
         try:
-            fv_prorr = _add_months(d_prorr, int(exp["tiempo_prorroga"])).isoformat()
-        except (ValueError, TypeError):
-            pass
+            meses = int(str(exp.get("tiempo_prorroga") or "").strip() or MESES_PRORROGA_DEFECTO)
+        except ValueError:
+            meses = MESES_PRORROGA_DEFECTO
+        fv_prorr = _add_months(d_prorr, meses).isoformat()
     exp["fecha_vencimiento_prorroga"] = fv_prorr
-    exp["alerta_prorroga"] = calcular_alerta(fv_prorr)
 
-    # Si el expediente ya está cerrado, el plazo dejó de correr: no debe contar
-    # como "vencido" ni "próximo" en ninguna vista (lista, dashboard, export).
-    if (exp.get("estado_proceso") or "").strip().upper() in ESTADOS_CERRADOS:
-        _cerrado = {"dias": None, "clase": "sin-plazo", "texto": "Cerrado — plazo no aplica"}
-        exp["alerta_ind"] = dict(_cerrado)
-        exp["alerta_inv"] = dict(_cerrado)
-        exp["alerta_prescripcion"] = dict(_cerrado)
-        exp["alerta_prorroga"] = dict(_cerrado)
+    if en_id:
+        if fv_prorr:
+            exp["alerta_inv"] = _no_aplica("Prorrogada — ver prórroga") if fv_inv else _no_aplica("Sin plazo")
+            exp["alerta_prorroga"] = calcular_alerta(fv_prorr)
+        else:
+            exp["alerta_inv"] = calcular_alerta(fv_inv) if fv_inv else _no_aplica("Sin plazo")
+            exp["alerta_prorroga"] = _no_aplica("Sin plazo")
+    else:
+        exp["alerta_inv"] = _no_aplica("Etapa superada") if fv_inv else _no_aplica("Sin plazo")
+        exp["alerta_prorroga"] = _no_aplica("Etapa superada") if fv_prorr else _no_aplica("Sin plazo")
+
+    # PRESCRIPCIÓN
+    presc = calcular_prescripcion(
+        exp.get("fecha_posible_prescripcion"),
+        exp.get("fecha_hechos_obs") or exp.get("fecha_hechos"),
+        exp.get("tipo_conducta"),
+    )
+    exp["fecha_prescripcion"] = presc["fecha"]
+    exp["prescripcion_exacta"] = presc["exacta"]
+    exp["prescripcion_fuente"] = presc["fuente"]
+    exp["alerta_prescripcion"] = _alerta_prescripcion(presc)
+
+    # Si el expediente ya está cerrado (archivo, acumulado, incorporado o
+    # trasladado), el plazo dejó de correr: no cuenta como "vencido" ni
+    # "próximo" en ninguna vista (lista, dashboard, portal, export).
+    if _expediente_cerrado(exp):
+        for k in ("alerta_ind", "alerta_inv", "alerta_prescripcion", "alerta_prorroga"):
+            exp[k] = _no_aplica("Cerrado — plazo no aplica")
 
     return exp
+
+
+def alertas_activas(exp: dict) -> tuple:
+    """Los 4 semáforos de un expediente ya enriquecido — usar SIEMPRE esta
+    función para contar vencidos/próximos (lista, dashboard, portal, export)."""
+    return (exp["alerta_ind"], exp["alerta_inv"], exp["alerta_prorroga"], exp["alerta_prescripcion"])
+
+
+def _texto_alerta(a: dict) -> str:
+    if a["dias"] is None:
+        return a["texto"]
+    icono = {"vencido": "🔴", "proximo": "🟡"}.get(a["clase"], "🟢")
+    return f"{icono} {a['texto']}"
 
 
 def _limpiar(v):
@@ -204,8 +444,12 @@ def _limpiar(v):
     return str(v).strip()
 
 
-def _next_n_expediente(conn) -> str:
-    row = conn.execute("SELECT MAX(CAST(n_expediente AS INTEGER)) FROM expedientes").fetchone()
+def _next_n_expediente(conn, anio: int | None = None) -> str:
+    """Siguiente consecutivo DEL AÑO (la numeración se reinicia cada año)."""
+    anio = anio or date.today().year
+    row = conn.execute(
+        "SELECT MAX(CAST(n_expediente AS INTEGER)) FROM expedientes WHERE anio = ?", (anio,)
+    ).fetchone()
     siguiente = (row[0] or 0) + 1
     return f"{siguiente:03d}"
 
@@ -225,27 +469,46 @@ def _abogados_activos() -> list[str]:
 
 
 def _ctx_base():
+    hoy = date.today()
     return {
         "meses": MESES,
         "medios_ingreso": MEDIOS_INGRESO,
         "abogados": _abogados_activos(),
         "tipos_expediente": TIPOS_EXPEDIENTE,
+        "tipos_conducta": TIPOS_CONDUCTA,
         "perfiles_investigado": PERFILES_INVESTIGADO,
         "tiempos_prorroga": TIEMPOS_PRORROGA,
+        "opciones_prorroga": OPCIONES_PRORROGA,
         "etapas": ETAPAS,
         "estados": ESTADOS,
         "entidades_sugeridas": ENTIDADES_SUGERIDAS,
         "valores_sugeridos": VALORES_SUGERIDOS,
+        "anios_form": list(range(hoy.year + 1, 2017, -1)),
         "tipologias_json": json.dumps(_get_tipologias(), ensure_ascii=False),
         "entidades_json": json.dumps(_get_entidades(), ensure_ascii=False),
         # Festivos colombianos para que el preview de semáforo en el formulario
         # (JS, antes de guardar) cuente días hábiles igual que el servidor
         # (calcular_alerta). Rango amplio: cubre prescripción (+5 años) y
         # expedientes con hechos/vencimientos antiguos ya vencidos.
-        "festivos_json": json.dumps(
-            festivos_iso_rango(date.today().year - 10, date.today().year + 10)
-        ),
+        "festivos_json": json.dumps(festivos_iso_rango(hoy.year - 10, hoy.year + 10)),
     }
+
+
+def _opciones_con_valores_bd(conn, columna: str, base: list[str]) -> list[str]:
+    """Lista fija + cualquier valor distinto que exista en la BD (para que los
+    filtros nunca escondan registros con valores históricos)."""
+    extra = [r[0] for r in conn.execute(
+        f"SELECT DISTINCT {columna} FROM expedientes WHERE {columna} IS NOT NULL "
+        f"AND TRIM({columna}) != '' AND eliminado_en IS NULL ORDER BY {columna}"
+    ).fetchall()]
+    return base + [v for v in extra if v not in base]
+
+
+def _filtra_alerta(r: dict, alerta: str) -> bool:
+    als = alertas_activas(r)
+    if alerta == "proximo60":
+        return any(a["dias"] is not None and 31 <= a["dias"] <= 60 for a in als)
+    return any(a["clase"] == alerta for a in als)
 
 
 # ── Listado ────────────────────────────────────────────────────────────────────
@@ -270,13 +533,13 @@ async def lista_expedientes(
 
     if q:
         filtros.append("""(
-            n_expediente LIKE ? OR CAST(n_expediente AS INTEGER) = ?
+            n_expediente LIKE ? OR CAST(n_expediente AS INTEGER) = ? OR item LIKE ?
             OR nombre_investigado LIKE ? OR asunto LIKE ?
             OR n_radicado LIKE ? OR quejoso LIKE ?
-            OR entidad_origen LIKE ?
+            OR entidad_origen LIKE ? OR tipologia LIKE ?
         )""")
         q_int = int(q.strip()) if q.strip().isdigit() else -1
-        params += [f"%{q}%", q_int, f"%{q}%", f"%{q}%", f"%{q}%", f"%{q}%", f"%{q}%"]
+        params += [f"%{q}%", q_int] + [f"%{q}%"] * 7
     if anio:
         filtros.append("anio = ?")
         params.append(int(anio))
@@ -294,16 +557,27 @@ async def lista_expedientes(
         params.append(estado)
 
     where = ("WHERE " + " AND ".join(filtros)) if filtros else ""
+    orden = "ORDER BY anio DESC, CAST(n_expediente AS INTEGER) DESC"
 
-    total = conn.execute(f"SELECT COUNT(*) FROM expedientes {where}", params).fetchone()[0]
-    total_pages = max(1, (total + por_pagina - 1) // por_pagina)
-    page = max(1, min(page, total_pages))
-    offset = (page - 1) * por_pagina
-
-    rows_raw = conn.execute(
-        f"SELECT * FROM expedientes {where} ORDER BY CAST(n_expediente AS INTEGER) DESC LIMIT ? OFFSET ?",
-        params + [por_pagina, offset],
-    ).fetchall()
+    if alerta:
+        # El semáforo se calcula en Python: hay que filtrar TODO antes de paginar
+        # (antes se filtraba solo la página actual y el total quedaba mal).
+        todos = [_enriquecer(dict(r)) for r in conn.execute(
+            f"SELECT * FROM expedientes {where} {orden}", params).fetchall()]
+        todos = [r for r in todos if _filtra_alerta(r, alerta)]
+        total = len(todos)
+        total_pages = max(1, (total + por_pagina - 1) // por_pagina)
+        page = max(1, min(page, total_pages))
+        rows = todos[(page - 1) * por_pagina: page * por_pagina]
+    else:
+        total = conn.execute(f"SELECT COUNT(*) FROM expedientes {where}", params).fetchone()[0]
+        total_pages = max(1, (total + por_pagina - 1) // por_pagina)
+        page = max(1, min(page, total_pages))
+        offset = (page - 1) * por_pagina
+        rows = [_enriquecer(dict(r)) for r in conn.execute(
+            f"SELECT * FROM expedientes {where} {orden} LIMIT ? OFFSET ?",
+            params + [por_pagina, offset],
+        ).fetchall()]
 
     anios_list = [r[0] for r in conn.execute(
         "SELECT DISTINCT anio FROM expedientes WHERE anio IS NOT NULL AND eliminado_en IS NULL ORDER BY anio DESC"
@@ -311,17 +585,9 @@ async def lista_expedientes(
     abogados_list = [r[0] for r in conn.execute(
         "SELECT DISTINCT abogado_asignado FROM expedientes WHERE abogado_asignado IS NOT NULL AND eliminado_en IS NULL ORDER BY abogado_asignado"
     ).fetchall()]
+    etapas_list = _opciones_con_valores_bd(conn, "etapa_actual", ETAPAS)
+    estados_list = _opciones_con_valores_bd(conn, "estado_proceso", ESTADOS)
     conn.close()
-
-    rows = [_enriquecer(dict(r)) for r in rows_raw]
-
-    # Filtro por alerta (post-enriquecimiento)
-    if alerta:
-        rows = [r for r in rows if (
-            r["alerta_ind"]["clase"] == alerta or
-            r["alerta_inv"]["clase"] == alerta or
-            r["alerta_prescripcion"]["clase"] == alerta
-        )]
 
     return templates.TemplateResponse("lista.html", {
         "request": request,
@@ -335,12 +601,44 @@ async def lista_expedientes(
         "estado": estado, "alerta": alerta,
         "anios_list": anios_list,
         "abogados_list": abogados_list,
-        "etapas": ETAPAS,
-        "estados": ESTADOS,
+        "etapas": etapas_list,
+        "estados": estados_list,
         "meses": MESES,
         "msg": msg,
         "active": "lista",
     })
+
+
+# ── API: preview del semáforo de prescripción en el formulario ────────────────
+
+@router.get("/expedientes/api/prescripcion")
+async def api_prescripcion(presc: str = "", hechos: str = "", conducta: str = ""):
+    """El formulario la consulta mientras el abogado escribe, para que el
+    preview use EXACTAMENTE el mismo intérprete de texto libre que el servidor."""
+    p = calcular_prescripcion(presc, hechos, conducta)
+    a = _alerta_prescripcion(p)
+    return JSONResponse({"fecha": p["fecha"], "fuente": p["fuente"], "exacta": p["exacta"],
+                         "clase": a["clase"], "texto": a["texto"], "dias": a["dias"]})
+
+
+# ── Formulario: valores del POST ───────────────────────────────────────────────
+
+def _valores_form(form) -> list:
+    vals = []
+    for c in CAMPOS_FORM:
+        v = _limpiar(form.get(c))
+        if c == "anio" and v:
+            try:
+                v = int(v)
+            except ValueError:
+                v = None
+        vals.append(v)
+    datos = dict(zip(CAMPOS_FORM, vals))
+    # ITEM por defecto: NNN-AAAA (formato del Excel oficial)
+    if not datos.get("item") and datos.get("n_expediente") and datos.get("anio"):
+        n = datos["n_expediente"]
+        datos["item"] = f"{int(n):03d}-{datos['anio']}" if n.isdigit() else f"{n}-{datos['anio']}"
+    return [datos[c] for c in CAMPOS_FORM]
 
 
 # ── Nuevo expediente ───────────────────────────────────────────────────────────
@@ -355,6 +653,7 @@ async def nuevo_form(request: Request):
         "request": request,
         "r": {},
         "proximo_n": proximo,
+        "anio_actual": date.today().year,
         "modo": "nuevo",
         "active": "nuevo",
     })
@@ -368,43 +667,12 @@ async def nuevo_post(request: Request):
         return RedirectResponse("/expedientes?msg=sin_permiso", status_code=303)
 
     form = await request.form()
-
-    def f(key):
-        return _limpiar(form.get(key))
+    vals = _valores_form(form)
+    datos = dict(zip(CAMPOS_FORM, vals))
+    n_exp = datos.get("n_expediente") or ""
+    anio_val = datos.get("anio") or ""
 
     conn = get_db()
-    campos = [
-        "n_expediente", "anio", "mes", "medio_ingreso", "n_radicado",
-        "fecha_radicado", "abogado_asignado", "entidad_origen", "quejoso",
-        "asunto", "impedimento", "fecha_apertura_expediente",
-        "numero_auto_apertura_ind", "fecha_auto_apertura_ind", "tipo_expediente",
-        "tipologia", "relacionado_siniestro", "responsable_siniestro",
-        "relacionado_maltrato", "relacionado_corrupcion", "valores_institucionales",
-        "fecha_hechos_obs", "fecha_hechos",
-        "fecha_ultima_act_indagacion", "numero_auto_ultima_act_ind",
-        "fecha_apertura_investigacion", "numero_auto_apertura_inv",
-        "nombre_investigado", "cedula", "perfil_investigado", "area_origen_investigado",
-        "fecha_prorroga", "numero_auto_prorroga", "tiempo_prorroga",
-        "fecha_ultima_act_investigacion", "numero_auto_ultima_act_inv",
-        "numero_auto_traslado", "fecha_auto_traslado",
-        "numero_auto_acumulacion", "fecha_auto_acumulacion", "expediente_acumula",
-        "fecha_auto_archivo", "numero_auto_archivo",
-        "fecha_auto_pliego_cargos", "numero_auto_pliego_cargos",
-        "etapa_actual", "estado_proceso", "observaciones",
-    ]
-    vals = []
-    for c in campos:
-        v = f(c)
-        if c == "anio" and v:
-            try:
-                v = int(v)
-            except ValueError:
-                v = None
-        vals.append(v)
-
-    n_exp = f("n_expediente") or ""
-    anio_val = f("anio") or ""
-
     if n_exp and anio_val:
         en_papelera = conn.execute(
             "SELECT 1 FROM expedientes WHERE n_expediente = ? AND anio = ? AND eliminado_en IS NOT NULL",
@@ -416,7 +684,7 @@ async def nuevo_post(request: Request):
 
     try:
         cur = conn.execute(
-            f"INSERT INTO expedientes ({', '.join(campos)}, created_by) VALUES ({', '.join(['?']*len(campos))}, ?)",
+            f"INSERT INTO expedientes ({', '.join(CAMPOS_FORM)}, created_by) VALUES ({', '.join(['?']*len(CAMPOS_FORM))}, ?)",
             vals + [user.get("nombre_completo") if user else None],
         )
         conn.commit()
@@ -481,42 +749,12 @@ async def editar_post(request: Request, exp_id: int):
         return RedirectResponse(f"/expediente/{exp_id}?msg=sin_permiso", status_code=303)
 
     form = await request.form()
+    vals = _valores_form(form)
+    datos = dict(zip(CAMPOS_FORM, vals))
+    set_clause = ", ".join(f"{c} = ?" for c in CAMPOS_FORM)
 
-    def f(key):
-        return _limpiar(form.get(key))
-
-    campos = [
-        "n_expediente", "anio", "mes", "medio_ingreso", "n_radicado",
-        "fecha_radicado", "abogado_asignado", "entidad_origen", "quejoso",
-        "asunto", "impedimento", "fecha_apertura_expediente",
-        "numero_auto_apertura_ind", "fecha_auto_apertura_ind", "tipo_expediente",
-        "tipologia", "relacionado_siniestro", "responsable_siniestro",
-        "relacionado_maltrato", "relacionado_corrupcion", "valores_institucionales",
-        "fecha_hechos_obs", "fecha_hechos",
-        "fecha_ultima_act_indagacion", "numero_auto_ultima_act_ind",
-        "fecha_apertura_investigacion", "numero_auto_apertura_inv",
-        "nombre_investigado", "cedula", "perfil_investigado", "area_origen_investigado",
-        "fecha_prorroga", "numero_auto_prorroga", "tiempo_prorroga",
-        "fecha_ultima_act_investigacion", "numero_auto_ultima_act_inv",
-        "numero_auto_traslado", "fecha_auto_traslado",
-        "numero_auto_acumulacion", "fecha_auto_acumulacion", "expediente_acumula",
-        "fecha_auto_archivo", "numero_auto_archivo",
-        "fecha_auto_pliego_cargos", "numero_auto_pliego_cargos",
-        "etapa_actual", "estado_proceso", "observaciones",
-    ]
-    set_clause = ", ".join(f"{c} = ?" for c in campos)
-    vals = []
-    for c in campos:
-        v = f(c)
-        if c == "anio" and v:
-            try:
-                v = int(v)
-            except ValueError:
-                v = None
-        vals.append(v)
-
-    n_exp = f("n_expediente") or str(exp_id)
-    anio_val = f("anio") or ""
+    n_exp = datos.get("n_expediente") or str(exp_id)
+    anio_val = datos.get("anio") or ""
     conn = get_db()
     try:
         conn.execute(
@@ -617,7 +855,13 @@ async def exportar_filtrado_page(request: Request):
         "SELECT DISTINCT anio FROM expedientes WHERE anio IS NOT NULL AND eliminado_en IS NULL ORDER BY anio DESC"
     ).fetchall()]
     total_preview = conn.execute("SELECT COUNT(*) FROM expedientes WHERE eliminado_en IS NULL").fetchone()[0]
+    abogados_bd = [r[0] for r in conn.execute(
+        "SELECT DISTINCT abogado_asignado FROM expedientes WHERE abogado_asignado IS NOT NULL AND eliminado_en IS NULL ORDER BY abogado_asignado"
+    ).fetchall()]
+    etapas_list = _opciones_con_valores_bd(conn, "etapa_actual", ETAPAS)
+    estados_list = _opciones_con_valores_bd(conn, "estado_proceso", ESTADOS)
     conn.close()
+    activos = _abogados_activos()
     filtros = {
         "anios": [], "abogados": [], "etapas": [], "estados": [],
         "fecha_desde": "", "fecha_hasta": "",
@@ -628,9 +872,10 @@ async def exportar_filtrado_page(request: Request):
         "request": request,
         "active": "exportar",
         "anios": anios_list,
-        "abogados": _abogados_activos(),
-        "etapas": ETAPAS,
-        "estados": ESTADOS,
+        # activos + históricos (abogados que ya no están pero tienen expedientes)
+        "abogados": activos + [a for a in abogados_bd if a not in activos],
+        "etapas": etapas_list,
+        "estados": estados_list,
         "filtros": filtros,
         "total_preview": total_preview,
     })
@@ -647,9 +892,11 @@ async def exportar_descargar(
     abogado: str = "",
     etapa: str = "",
     estado: str = "",
+    alerta: str = "",
     solo_vencidos: str = "",
     proximos_30: str = "",
     proximos_60: str = "",
+    incluir_todos: str = "",
     fecha_desde: str = "",
     fecha_hasta: str = "",
 ):
@@ -665,15 +912,17 @@ async def exportar_descargar(
     estados_sel  = request.query_params.getlist("estados")
     bloques      = request.query_params.getlist("bloques")
     if not bloques:
-        bloques = ["identificacion", "partes", "asunto", "indagacion", "investigacion", "cierre"]
+        bloques = list(BLOQUES_EXPORT)
+    if "identificacion" not in bloques:
+        bloques.append("identificacion")
 
     conn = get_db()
-    filtros_sql, params = ["eliminado_en IS NULL"], []
+    filtros_sql, params = [], []
 
     # Filtros simples (compat con lista.html y dashboard)
     if q:
-        filtros_sql.append("(n_expediente LIKE ? OR nombre_investigado LIKE ? OR asunto LIKE ? OR n_radicado LIKE ?)")
-        params += [f"%{q}%"] * 4
+        filtros_sql.append("(n_expediente LIKE ? OR item LIKE ? OR nombre_investigado LIKE ? OR asunto LIKE ? OR n_radicado LIKE ? OR quejoso LIKE ?)")
+        params += [f"%{q}%"] * 6
     if anio:
         filtros_sql.append("anio = ?"); params.append(int(anio))
     if mes:
@@ -699,122 +948,102 @@ async def exportar_descargar(
         filtros_sql.append(f"estado_proceso IN ({','.join(['?']*len(estados_sel))})")
         params += estados_sel
     if fecha_desde:
-        filtros_sql.append("fecha_radicado >= ?"); params.append(fecha_desde)
+        filtros_sql.append("substr(fecha_radicado,1,10) >= ?"); params.append(fecha_desde)
     if fecha_hasta:
-        filtros_sql.append("fecha_radicado <= ?"); params.append(fecha_hasta)
+        filtros_sql.append("substr(fecha_radicado,1,10) <= ?"); params.append(fecha_hasta)
 
-    where = ("WHERE " + " AND ".join(filtros_sql)) if filtros_sql else ""
-    rows = conn.execute(
-        f"SELECT * FROM expedientes {where} ORDER BY anio, CAST(n_expediente AS INTEGER)",
-        params,
-    ).fetchall()
+    todos = [_enriquecer(dict(r)) for r in conn.execute(
+        "SELECT * FROM expedientes WHERE eliminado_en IS NULL ORDER BY anio, CAST(n_expediente AS INTEGER)"
+    ).fetchall()]
+    where = " AND ".join(["eliminado_en IS NULL"] + filtros_sql)
+    ids_sql = {r[0] for r in conn.execute(f"SELECT id FROM expedientes WHERE {where}", params).fetchall()}
     conn.close()
 
-    datos = [_enriquecer(dict(r)) for r in rows]
+    # Filtros de alerta — misma fuente de verdad que la Lista y el Dashboard.
+    def _cumple(d):
+        if d["id"] not in ids_sql:
+            return False
+        als = alertas_activas(d)
+        if alerta and not _filtra_alerta(d, alerta):
+            return False
+        # Casillas de alerta: si hay varias marcadas, basta con cumplir una.
+        condiciones = []
+        if solo_vencidos:
+            condiciones.append(any(a["clase"] == "vencido" for a in als))
+        if proximos_30:
+            condiciones.append(any(a["dias"] is not None and 0 <= a["dias"] <= 30 for a in als))
+        if proximos_60:
+            condiciones.append(any(a["dias"] is not None and 31 <= a["dias"] <= 60 for a in als))
+        return any(condiciones) if condiciones else True
 
-    # Filtros de alerta — misma fuente de verdad que la pantalla de Lista
-    # (clases calculadas por _enriquecer/calcular_alerta, que ya excluye
-    # expedientes cerrados y cubre indagación + investigación + prescripción).
-    def _alertas(d):
-        return (d["alerta_ind"], d["alerta_inv"], d["alerta_prescripcion"])
+    if incluir_todos:
+        # "Todo + indicador de filtro" (Dashboard): todos los expedientes con
+        # una columna EN FILTRO (SI/NO) para usar el AutoFiltro de Excel.
+        datos = todos
+        en_filtro = {d["id"]: ("SI" if _cumple(d) else "NO") for d in datos}
+    else:
+        datos = [d for d in todos if _cumple(d)]
+        en_filtro = None
 
-    if solo_vencidos:
-        datos = [d for d in datos if any(a["clase"] == "vencido" for a in _alertas(d))]
-    if proximos_30:
-        datos = [d for d in datos if any(
-            a["dias"] is not None and 0 <= a["dias"] <= 30 for a in _alertas(d)
-        )]
-    if proximos_60:
-        datos = [d for d in datos if any(
-            a["dias"] is not None and 0 <= a["dias"] <= 60 for a in _alertas(d)
-        )]
+    for d in datos:
+        d["_sem_ind"] = _texto_alerta(d["alerta_ind"])
+        d["_sem_inv"] = _texto_alerta(d["alerta_inv"])
+        d["_sem_prorroga"] = _texto_alerta(d["alerta_prorroga"])
+        d["_sem_prescripcion"] = _texto_alerta(d["alerta_prescripcion"])
 
-    # Columnas según bloques seleccionados
-    BLOQUES_DEF = {
-        "identificacion": (
-            ["N. EXPEDIENTE","AÑO","MES","MEDIO DE INGRESO","N. RADICADO",
-             "FECHA RADICADO","ABOGADO ASIGNADO","IMPEDIMENTO","TIPO EXPEDIENTE"],
-            ["n_expediente","anio","mes","medio_ingreso","n_radicado",
-             "fecha_radicado","abogado_asignado","impedimento","tipo_expediente"],
-        ),
-        "partes": (
-            ["NOMBRE INVESTIGADO","CÉDULA","PERFIL INVESTIGADO","ÁREA ORIGEN INVESTIGADO",
-             "ENTIDAD ORIGEN","QUEJOSO"],
-            ["nombre_investigado","cedula","perfil_investigado","area_origen_investigado",
-             "entidad_origen","quejoso"],
-        ),
-        "asunto": (
-            ["ASUNTO","TIPOLOGÍA","VALORES INSTITUCIONALES","FECHA HECHOS (OBS.)","FECHA HECHOS",
-             "PRESCRIPCIÓN (calc.)","REL. SINIESTRO","RESP. SINIESTRO",
-             "REL. MALTRATO/ACOSO","REL. CORRUPCIÓN"],
-            ["asunto","tipologia","valores_institucionales","fecha_hechos_obs","fecha_hechos",
-             "fecha_prescripcion","relacionado_siniestro","responsable_siniestro",
-             "relacionado_maltrato","relacionado_corrupcion"],
-        ),
-        "indagacion": (
-            ["F. APERTURA EXPEDIENTE","N. AUTO APERTURA IND.","F. AUTO APERTURA IND.",
-             "VENCIMIENTO IND. (calc.)","F. ÚLTIMA ACT. IND.","N. AUTO ÚLTIMA ACT. IND."],
-            ["fecha_apertura_expediente","numero_auto_apertura_ind","fecha_auto_apertura_ind",
-             "fecha_vencimiento_ind","fecha_ultima_act_indagacion","numero_auto_ultima_act_ind"],
-        ),
-        "investigacion": (
-            ["F. APERTURA INV.","N. AUTO APERTURA INV.","VENCIMIENTO INV. (calc.)",
-             "F. ÚLTIMA ACT. INV.","N. AUTO ÚLTIMA ACT. INV.",
-             "F. PRÓRROGA","N. AUTO PRÓRROGA","TIEMPO PRÓRROGA (meses)","VENCIMIENTO PRÓRROGA (calc.)"],
-            ["fecha_apertura_investigacion","numero_auto_apertura_inv","fecha_vencimiento_inv",
-             "fecha_ultima_act_investigacion","numero_auto_ultima_act_inv",
-             "fecha_prorroga","numero_auto_prorroga","tiempo_prorroga","fecha_vencimiento_prorroga"],
-        ),
-        "cierre": (
-            ["N. AUTO TRASLADO","F. AUTO TRASLADO","N. AUTO ACUMULACIÓN","F. AUTO ACUMULACIÓN",
-             "EXP. ACUMULA","F. AUTO ARCHIVO","N. AUTO ARCHIVO",
-             "F. AUTO PLIEGO CARGOS","N. AUTO PLIEGO CARGOS",
-             "ETAPA ACTUAL","ESTADO DEL PROCESO","OBSERVACIONES"],
-            ["numero_auto_traslado","fecha_auto_traslado","numero_auto_acumulacion","fecha_auto_acumulacion",
-             "expediente_acumula","fecha_auto_archivo","numero_auto_archivo",
-             "fecha_auto_pliego_cargos","numero_auto_pliego_cargos",
-             "etapa_actual","estado_proceso","observaciones"],
-        ),
-    }
-
-    headers_out, campos_out = [], []
-    for bloque in ["identificacion","partes","asunto","indagacion","investigacion","cierre"]:
-        if bloque in bloques:
-            h, c = BLOQUES_DEF[bloque]
-            headers_out += h
-            campos_out  += c
-
-    if not headers_out:
-        headers_out = ["N. EXPEDIENTE","AÑO","ETAPA ACTUAL","ESTADO DEL PROCESO"]
-        campos_out  = ["n_expediente","anio","etapa_actual","estado_proceso"]
+    columnas = [c for c in COLUMNAS_EXCEL if c[0] in bloques]
 
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Base Expedientes"
     h_font   = Font(bold=True, color="FFFFFF", size=10)
     fill_h   = PatternFill("solid", fgColor="1B4F8A")
+    fill_calc = PatternFill("solid", fgColor="0D3060")
     alt_fill = PatternFill("solid", fgColor="EBF1F8")
     center   = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
-    for ci, h in enumerate(headers_out, 1):
+    encabezados = [h for _, h, _, _ in columnas] + (["EN FILTRO"] if en_filtro else [])
+    for ci, h in enumerate(encabezados, 1):
         cell = ws.cell(row=1, column=ci, value=h)
-        cell.fill = fill_h; cell.font = h_font; cell.alignment = center
-    ws.row_dimensions[1].height = 42
+        es_calc = ci <= len(columnas) and columnas[ci - 1][3] == "calc"
+        cell.fill = fill_calc if es_calc else fill_h
+        cell.font = h_font; cell.alignment = center
+    ws.row_dimensions[1].height = 54
 
-    _na = lambda v: v if (v is not None and str(v).strip() != "") else "N/A"
+    def _valor(d, campo, tipo):
+        v = d.get(campo)
+        if v is None or str(v).strip() == "":
+            return "N/A"
+        if tipo == "fecha" or (tipo == "calc" and campo.startswith("fecha_")):
+            f = _safe_date(v)
+            return f if f else v
+        if tipo == "entero":
+            try:
+                return int(v)
+            except (TypeError, ValueError):
+                return v
+        return v
 
     for ri, d in enumerate(datos, 2):
         fill = alt_fill if ri % 2 == 0 else None
-        for ci, campo in enumerate(campos_out, 1):
-            cell = ws.cell(row=ri, column=ci, value=_na(d.get(campo)))
+        for ci, (_, _, campo, tipo) in enumerate(columnas, 1):
+            val = _valor(d, campo, tipo)
+            cell = ws.cell(row=ri, column=ci, value=val)
             cell.alignment = Alignment(vertical="center")
+            if isinstance(val, date):
+                cell.number_format = "DD/MM/YYYY"
+            if fill:
+                cell.fill = fill
+        if en_filtro:
+            cell = ws.cell(row=ri, column=len(columnas) + 1, value=en_filtro[d["id"]])
             if fill:
                 cell.fill = fill
 
     for col in ws.columns:
-        max_len = max((len(str(c.value or "")) for c in col), default=10)
-        ws.column_dimensions[col[0].column_letter].width = min(max_len + 4, 40)
-    ws.freeze_panes = "A2"
+        max_len = max((len(str(c.value or "")) for c in col[1:]), default=10)
+        ws.column_dimensions[col[0].column_letter].width = max(12, min(max_len + 4, 45))
+    ws.freeze_panes = "B2"
+    ws.auto_filter.ref = ws.dimensions
 
     output = io.BytesIO()
     wb.save(output)
@@ -828,6 +1057,317 @@ async def exportar_descargar(
 
 
 # ── Importar Excel ─────────────────────────────────────────────────────────────
+
+def _norm_header(h) -> str:
+    """Encabezado comparable: sin tildes, mayúsculas, solo letras/números y '/'."""
+    s = _norm_txt(h)
+    s = re.sub(r"[^A-Z0-9/]+", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+# Encabezados reconocidos → campo de BD. Cubre: (1) el Excel oficial "BASE
+# EXPEDIENTES 2026" (y lo que exporta hoy el sistema, que usa esos mismos
+# encabezados), (2) el formato del exportador anterior y (3) el Backup General.
+# Las columnas calculadas (vencimientos, semáforos) no están → se ignoran.
+_HEADER_ALIAS = {
+    # formato anterior del exportador / backup
+    "N. EXPEDIENTE": "n_expediente", "AÑO": "anio", "MES": "mes",
+    "MEDIO DE INGRESO": "medio_ingreso", "N. RADICADO": "n_radicado",
+    "FECHA RADICADO": "fecha_radicado", "ABOGADO ASIGNADO": "abogado_asignado",
+    "ENTIDAD ORIGEN": "entidad_origen", "QUEJOSO": "quejoso", "ASUNTO": "asunto",
+    "IMPEDIMENTO": "impedimento",
+    "FECHA APERTURA EXPEDIENTE": "fecha_apertura_expediente",
+    "F. APERTURA EXPEDIENTE": "fecha_apertura_expediente",
+    "N. AUTO APERTURA INDAGACIÓN": "numero_auto_apertura_ind",
+    "N. AUTO APERTURA IND.": "numero_auto_apertura_ind",
+    "FECHA AUTO APERTURA IND.": "fecha_auto_apertura_ind",
+    "F. AUTO APERTURA IND.": "fecha_auto_apertura_ind",
+    "TIPO EXPEDIENTE": "tipo_expediente",
+    "TIPOLOGIA": "tipologia",
+    "RELACIONADO SINIESTRO": "relacionado_siniestro", "REL. SINIESTRO": "relacionado_siniestro",
+    "RESPONSABLE SINIESTRO": "responsable_siniestro", "RESP. SINIESTRO": "responsable_siniestro",
+    "RELACIONADO MALTRATO": "relacionado_maltrato", "REL. MALTRATO/ACOSO": "relacionado_maltrato",
+    "RELACIONADO CORRUPCIÓN": "relacionado_corrupcion", "REL. CORRUPCIÓN": "relacionado_corrupcion",
+    "VALORES INSTITUCIONALES": "valores_institucionales",
+    "FECHA HECHOS (OBSERVACIONES)": "fecha_hechos_obs", "FECHA HECHOS (OBS.)": "fecha_hechos_obs",
+    "FECHA HECHOS (OBS)": "fecha_hechos_obs",
+    "FECHA HECHOS": "fecha_hechos",
+    "F. ÚLTIMA ACTUACIÓN INDAGACIÓN": "fecha_ultima_act_indagacion",
+    "F. ÚLTIMA ACT. INDAGACIÓN": "fecha_ultima_act_indagacion",
+    "F. ÚLTIMA ACT. IND.": "fecha_ultima_act_indagacion",
+    "N. AUTO ÚLTIMA ACT. IND.": "numero_auto_ultima_act_ind",
+    "F. APERTURA INVESTIGACIÓN": "fecha_apertura_investigacion",
+    "F. APERTURA INV.": "fecha_apertura_investigacion",
+    "N. AUTO APERTURA INV.": "numero_auto_apertura_inv",
+    "F. ÚLTIMA ACTUACIÓN INVESTIGACIÓN": "fecha_ultima_act_investigacion",
+    "F. ÚLTIMA ACT. INVESTIGACIÓN": "fecha_ultima_act_investigacion",
+    "F. ÚLTIMA ACT. INV.": "fecha_ultima_act_investigacion",
+    "N. AUTO ÚLTIMA ACT. INV.": "numero_auto_ultima_act_inv",
+    "NOMBRE INVESTIGADO": "nombre_investigado",
+    "CÉDULA": "cedula",
+    "PERFIL INVESTIGADO": "perfil_investigado",
+    "ÁREA ORIGEN INVESTIGADO": "area_origen_investigado",
+    "FECHA PRÓRROGA": "fecha_prorroga", "F. PRÓRROGA": "fecha_prorroga",
+    "N. AUTO PRÓRROGA": "numero_auto_prorroga",
+    "TIEMPO PRÓRROGA": "tiempo_prorroga",
+    "N. AUTO TRASLADO": "numero_auto_traslado", "F. AUTO TRASLADO": "fecha_auto_traslado",
+    "N. AUTO ACUMULACIÓN": "numero_auto_acumulacion", "F. AUTO ACUMULACIÓN": "fecha_auto_acumulacion",
+    "EXPEDIENTE ACUMULA": "expediente_acumula", "EXP. ACUMULA": "expediente_acumula",
+    "F. AUTO ARCHIVO": "fecha_auto_archivo", "N. AUTO ARCHIVO": "numero_auto_archivo",
+    "F. AUTO PLIEGO CARGOS": "fecha_auto_pliego_cargos",
+    "N. AUTO PLIEGO CARGOS": "numero_auto_pliego_cargos",
+    "ETAPA ACTUAL": "etapa_actual", "ESTADO DEL PROCESO": "estado_proceso",
+    "OBSERVACIONES": "observaciones",
+    "CREADO POR": "created_by", "FECHA CREACIÓN": "created_at", "ÚLTIMA ACTUALIZACIÓN": "updated_at",
+    # variantes del Excel oficial
+    "N. RADICADO COMUNICACION INICIAL": "n_radicado",
+    "FECHA DE LOS HECHOS ": "fecha_hechos_obs",
+}
+
+HEADER_CAMPO = {_norm_header(h): c for h, c in _HEADER_ALIAS.items()}
+HEADER_CAMPO.update({_norm_header(h): c for _, h, c, t in COLUMNAS_EXCEL if t != "calc"})
+HEADER_CAMPO.update({_norm_header(h): c for h, c in CAMPOS_V57})
+
+_VACIOS = ("", "nan", "None", "#VALUE!", "#N/A", "#REF!", "—")
+# En estos campos "N/A" es un valor con significado (opción de la lista);
+# en el resto equivale a vacío (el exportador escribe N/A en celdas vacías).
+_CAMPOS_NA_VALIDO = {"tipo_conducta", "prorroga"}
+
+
+def _valor_texto(val):
+    if val is None:
+        return None
+    if isinstance(val, _dt):
+        return val.strftime("%Y-%m-%d")
+    if isinstance(val, date):
+        return val.isoformat()
+    if isinstance(val, float) and val.is_integer():
+        val = int(val)
+    s = str(val).strip()
+    return None if s in _VACIOS else s
+
+
+def _a_fecha_iso(val) -> tuple[str | None, str | None]:
+    """(fecha ISO, texto no reconocido). Acepta fechas reales de Excel,
+    'AAAA-MM-DD[ hh:mm:ss]' y 'DD/MM/AAAA'."""
+    if val is None:
+        return None, None
+    if isinstance(val, _dt):
+        return val.date().isoformat(), None
+    if isinstance(val, date):
+        return val.isoformat(), None
+    s = str(val).strip()
+    if s in _VACIOS or s.upper() in ("N/A", "NA"):
+        return None, None
+    m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T].*)?", s)
+    if m:
+        try:
+            return date(int(m.group(1)), int(m.group(2)), int(m.group(3))).isoformat(), None
+        except ValueError:
+            pass
+    m = re.fullmatch(r"(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})", s)
+    if m:
+        try:
+            return date(int(m.group(3)), int(m.group(2)), int(m.group(1))).isoformat(), None
+        except ValueError:
+            pass
+    return None, s
+
+
+def _normalizar_import(campo: str, val, notas: list, correcciones: list, etiqueta: str):
+    """Convierte el valor de una celda al formato de la BD según el tipo de campo.
+    - notas: textos que no son fecha en una columna de fecha → van a OBSERVACIONES
+      (no se pierde nada).
+    - correcciones: arreglos automáticos de digitación, para reportarlos."""
+    if campo in CAMPOS_FECHA:
+        iso, texto = _a_fecha_iso(val)
+        if texto:
+            notas.append(f"{etiqueta}: {texto}")
+        return iso
+
+    if campo in CAMPOS_FECHA_LIBRE:
+        if isinstance(val, str) and val.strip().upper() in ("N/A", "NA"):
+            return None
+        if campo == "fecha_posible_prescripcion":
+            # "27-jun-30" digitado en Excel queda guardado como 27/06/1930:
+            # una prescripción nunca puede ser anterior a 1990 → era 2030.
+            if isinstance(val, (_dt, date)) and val.year < 1990:
+                nuevo = val.replace(year=val.year + 100)
+                correcciones.append(f"{etiqueta}: {val.strftime('%d/%m/%Y')} → {nuevo.strftime('%d/%m/%Y')}")
+                val = nuevo
+            elif isinstance(val, str) and re.fullmatch(r"\s*(\d{3})[oO]\s*", val):
+                nuevo = re.sub(r"[oO]", "0", val.strip())
+                correcciones.append(f"{etiqueta}: '{val.strip()}' → '{nuevo}' (letra O por cero)")
+                val = nuevo
+        return formatear_fecha_excel(val)
+
+    if campo == "anio":
+        try:
+            return int(float(str(val).strip())) if val not in (None, "") else None
+        except ValueError:
+            return None
+
+    s = _valor_texto(val)
+    if s is None:
+        return None
+    s = re.sub(r"[ \t]+", " ", s).strip()
+    if s.upper() in ("N/A", "NA") and campo not in _CAMPOS_NA_VALIDO:
+        return None
+
+    if campo == "abogado_asignado":
+        s = s.upper()
+        return ABOGADO_ALIAS.get(s, s)
+    if campo == "tipo_conducta":
+        n = _norm_txt(s)
+        if "INSTANT" in n:
+            return "CONDUCTA INSTANTÁNEA"
+        if "PERMANENTE" in n or "CONTINU" in n:
+            return "CONDUCTA PERMANENTE O CONTINUADA"
+        if "OMISIV" in n:
+            return "CONDUCTA OMISIVA"
+        return "N/A" if n in ("N/A", "NA") else s
+    if campo == "prorroga":
+        n = _norm_txt(s)
+        return {"SI": "SI", "SÍ": "SI", "NO": "NO", "N/A": "N/A", "NA": "N/A"}.get(n, s)
+    if campo in ("etapa_actual", "estado_proceso", "impedimento", "relacionado_siniestro",
+                 "relacionado_maltrato", "relacionado_corrupcion", "tipo_expediente",
+                 "medio_ingreso", "mes"):
+        return s.upper()
+    if campo == "n_expediente":
+        return str(int(s)) if s.isdigit() else s
+    return s
+
+
+def _clave_exp(n_exp, anio) -> tuple:
+    n = str(n_exp or "").strip()
+    n = str(int(n)) if n.isdigit() else n.upper()
+    try:
+        a = int(anio) if anio not in (None, "") else None
+    except (TypeError, ValueError):
+        a = None
+    return (n, a)
+
+
+def importar_libro_expedientes(conn, wb) -> dict:
+    """Reemplaza los expedientes activos con los del libro de Excel. NO hace
+    commit (lo decide quien llama). Reglas:
+    - Detecta la hoja por encabezados ('Base Expedientes' o la primera hoja que
+      tenga al menos 5 columnas reconocidas — p. ej. 'Hoja1' del Excel oficial).
+    - Columnas que el Excel no trae (p. ej. OBSERVACIONES, ÁREA ORIGEN) conservan
+      el valor que ya tenía ese mismo expediente (N° + año) en el sistema.
+    - El Seguimiento Mensual se conserva y se re-vincula.
+    - La papelera de reciclaje no se toca.
+    """
+    ws, col_campo = None, {}
+    candidatas = (["Base Expedientes"] if "Base Expedientes" in wb.sheetnames else []) + \
+                 [n for n in wb.sheetnames if n != "Base Expedientes"]
+    for nombre in candidatas:
+        hoja = wb[nombre]
+        encabezados = [hoja.cell(1, c).value for c in range(1, hoja.max_column + 1)]
+        mapa = {}
+        for ci, h in enumerate(encabezados):
+            campo = HEADER_CAMPO.get(_norm_header(h))
+            if campo and campo not in mapa.values():
+                mapa[ci] = campo
+        if len(mapa) >= 5 and "n_expediente" in mapa.values():
+            ws, col_campo = hoja, mapa
+            break
+    if ws is None:
+        raise ValueError("hoja")
+
+    etiquetas = {ci: str(ws.cell(1, ci + 1).value or "").strip() for ci in col_campo}
+    campos_excel = set(col_campo.values())
+    cols_bd = [r[1] for r in conn.execute("PRAGMA table_info(expedientes)").fetchall()]
+    conservables = [c for c in cols_bd if c not in campos_excel
+                    and c not in ("id", "eliminado_en", "eliminado_por", "updated_at")]
+
+    anteriores = {}
+    for r in conn.execute("SELECT * FROM expedientes WHERE eliminado_en IS NULL").fetchall():
+        anteriores[_clave_exp(r["n_expediente"], r["anio"])] = dict(r)
+
+    # Respaldo de Seguimiento Mensual ANTES del wipe: el DELETE de abajo dispara
+    # ON DELETE CASCADE sobre seguimiento_mensual (FK a expedientes.id).
+    seguimiento_backup = [dict(r) for r in conn.execute("""
+        SELECT e.n_expediente, e.anio AS exp_anio,
+               sm.anio AS sm_anio, sm.mes, sm.descripcion, sm.created_by
+        FROM seguimiento_mensual sm
+        JOIN expedientes e ON e.id = sm.expediente_id
+        WHERE e.eliminado_en IS NULL
+    """).fetchall()]
+
+    conn.execute("DELETE FROM expedientes WHERE eliminado_en IS NULL")
+    claves_papelera = {_clave_exp(r[0], r[1]) for r in conn.execute(
+        "SELECT n_expediente, anio FROM expedientes WHERE eliminado_en IS NOT NULL").fetchall()}
+
+    count, conservados, omitidos_papelera = 0, 0, 0
+    correcciones, notas_total = [], 0
+    nuevo_id_por_clave: dict[tuple, int] = {}
+    for row in ws.iter_rows(min_row=2, values_only=True):
+        if not any(v not in (None, "") for v in row):
+            continue
+        notas: list[str] = []
+        corr_fila: list[str] = []
+        datos = {}
+        for ci, campo in col_campo.items():
+            val = row[ci] if ci < len(row) else None
+            datos[campo] = _normalizar_import(campo, val, notas, corr_fila, etiquetas[ci])
+        if not datos.get("n_expediente"):
+            continue
+        clave = _clave_exp(datos["n_expediente"], datos.get("anio"))
+        if clave in nuevo_id_por_clave:
+            raise ValueError(f"duplicado_{clave[0]}_{clave[1]}")
+        if clave in claves_papelera:
+            omitidos_papelera += 1
+            continue
+        if not datos.get("item") and "item" not in campos_excel and clave[0].isdigit() and clave[1]:
+            datos["item"] = f"{int(clave[0]):03d}-{clave[1]}"
+        previo = anteriores.get(clave)
+        if previo:
+            usados = False
+            for c in conservables:
+                if previo.get(c) not in (None, "") and c not in datos:
+                    datos[c] = previo[c]
+                    usados = True
+            conservados += usados
+        if notas:
+            notas_total += len(notas)
+            extra = " | ".join(f"[{n}]" for n in notas)
+            obs = datos.get("observaciones")
+            if not obs or extra not in obs:
+                datos["observaciones"] = f"{obs} {extra}".strip() if obs else extra
+        etiqueta_exp = datos.get("item") or f"{clave[0]}-{clave[1]}"
+        correcciones += [f"{etiqueta_exp} — {c}" for c in corr_fila]
+
+        campos_ins = list(datos.keys())
+        cur = conn.execute(
+            f"INSERT INTO expedientes ({', '.join(campos_ins)}) VALUES ({', '.join(['?']*len(campos_ins))})",
+            [datos[c] for c in campos_ins],
+        )
+        nuevo_id_por_clave[clave] = cur.lastrowid
+        count += 1
+
+    restaurados = 0
+    for sb in seguimiento_backup:
+        nuevo_id = nuevo_id_por_clave.get(_clave_exp(sb["n_expediente"], sb["exp_anio"]))
+        if nuevo_id:
+            conn.execute(
+                """INSERT INTO seguimiento_mensual
+                       (expediente_id, anio, mes, descripcion, created_by)
+                   VALUES (?,?,?,?,?)
+                   ON CONFLICT(expediente_id, anio, mes) DO UPDATE SET
+                       descripcion = excluded.descripcion,
+                       created_by  = excluded.created_by""",
+                (nuevo_id, sb["sm_anio"], sb["mes"], sb["descripcion"], sb["created_by"]),
+            )
+            restaurados += 1
+
+    return {
+        "hoja": ws.title, "insertados": count, "conservados": conservados,
+        "seguimientos": restaurados, "correcciones": correcciones,
+        "notas": notas_total, "omitidos_papelera": omitidos_papelera,
+        "columnas": len(col_campo),
+    }
+
 
 @router.get("/importar", response_class=HTMLResponse)
 async def importar_form(request: Request, msg: str = ""):
@@ -847,7 +1387,6 @@ async def importar_form(request: Request, msg: str = ""):
 
 @router.post("/importar", response_class=HTMLResponse)
 async def importar_post(request: Request):
-    from fastapi import UploadFile, File
     user = getattr(request.state, "user", None)
     if not _pi(user, _MOD):
         return RedirectResponse("/expedientes?msg=sin_permiso", status_code=303)
@@ -867,167 +1406,28 @@ async def importar_post(request: Request):
     except Exception:
         return RedirectResponse("/importar?msg=error_archivo", status_code=303)
 
-    # Mapeo encabezado Excel → campo BD.
-    # Cubre el formato del backup general Y el del exportador individual (bloques filtrados).
-    # Los encabezados calculados (PRESCRIPCIÓN, VENCIMIENTO calc.) no están en el mapa → se ignoran.
-    HEADER_CAMPO = {
-        "N. EXPEDIENTE": "n_expediente",
-        "AÑO": "anio",
-        "MES": "mes",
-        "MEDIO DE INGRESO": "medio_ingreso",
-        "N. RADICADO": "n_radicado",
-        "FECHA RADICADO": "fecha_radicado",
-        "ABOGADO ASIGNADO": "abogado_asignado",
-        "ENTIDAD ORIGEN": "entidad_origen",
-        "QUEJOSO": "quejoso",
-        "ASUNTO": "asunto",
-        "IMPEDIMENTO": "impedimento",
-        "FECHA APERTURA EXPEDIENTE": "fecha_apertura_expediente",
-        "F. APERTURA EXPEDIENTE": "fecha_apertura_expediente",
-        "N. AUTO APERTURA INDAGACIÓN": "numero_auto_apertura_ind",
-        "N. AUTO APERTURA IND.": "numero_auto_apertura_ind",
-        "FECHA AUTO APERTURA IND.": "fecha_auto_apertura_ind",
-        "F. AUTO APERTURA IND.": "fecha_auto_apertura_ind",
-        "TIPO EXPEDIENTE": "tipo_expediente",
-        "TIPOLOGIA": "tipologia",
-        "TIPOLOGÍA": "tipologia",
-        "RELACIONADO SINIESTRO": "relacionado_siniestro",
-        "REL. SINIESTRO": "relacionado_siniestro",
-        "RESPONSABLE SINIESTRO": "responsable_siniestro",
-        "RESP. SINIESTRO": "responsable_siniestro",
-        "RELACIONADO MALTRATO": "relacionado_maltrato",
-        "REL. MALTRATO/ACOSO": "relacionado_maltrato",
-        "RELACIONADO CORRUPCIÓN": "relacionado_corrupcion",
-        "RELACIONADO CORRUPCION": "relacionado_corrupcion",
-        "REL. CORRUPCIÓN": "relacionado_corrupcion",
-        "VALORES INSTITUCIONALES": "valores_institucionales",
-        "FECHA HECHOS (OBSERVACIONES)": "fecha_hechos_obs",
-        "FECHA HECHOS (OBS.)": "fecha_hechos_obs",
-        "FECHA HECHOS": "fecha_hechos",
-        "F. ÚLTIMA ACTUACIÓN INDAGACIÓN": "fecha_ultima_act_indagacion",
-        "F. ÚLTIMA ACT. IND.": "fecha_ultima_act_indagacion",
-        "N. AUTO ÚLTIMA ACT. IND.": "numero_auto_ultima_act_ind",
-        "F. APERTURA INVESTIGACIÓN": "fecha_apertura_investigacion",
-        "F. APERTURA INV.": "fecha_apertura_investigacion",
-        "N. AUTO APERTURA INV.": "numero_auto_apertura_inv",
-        "F. ÚLTIMA ACTUACIÓN INVESTIGACIÓN": "fecha_ultima_act_investigacion",
-        "F. ÚLTIMA ACT. INV.": "fecha_ultima_act_investigacion",
-        "N. AUTO ÚLTIMA ACT. INV.": "numero_auto_ultima_act_inv",
-        "NOMBRE INVESTIGADO": "nombre_investigado",
-        "CÉDULA": "cedula",
-        "CEDULA": "cedula",
-        "PERFIL INVESTIGADO": "perfil_investigado",
-        "ÁREA ORIGEN INVESTIGADO": "area_origen_investigado",
-        "AREA ORIGEN INVESTIGADO": "area_origen_investigado",
-        "FECHA PRÓRROGA": "fecha_prorroga",
-        "F. PRÓRROGA": "fecha_prorroga",
-        "N. AUTO PRÓRROGA": "numero_auto_prorroga",
-        "TIEMPO PRÓRROGA": "tiempo_prorroga",
-        "TIEMPO PRÓRROGA (MESES)": "tiempo_prorroga",
-        "N. AUTO TRASLADO": "numero_auto_traslado",
-        "F. AUTO TRASLADO": "fecha_auto_traslado",
-        "N. AUTO ACUMULACIÓN": "numero_auto_acumulacion",
-        "F. AUTO ACUMULACIÓN": "fecha_auto_acumulacion",
-        "EXPEDIENTE ACUMULA": "expediente_acumula",
-        "EXP. ACUMULA": "expediente_acumula",
-        "F. AUTO ARCHIVO": "fecha_auto_archivo",
-        "N. AUTO ARCHIVO": "numero_auto_archivo",
-        "F. AUTO PLIEGO CARGOS": "fecha_auto_pliego_cargos",
-        "N. AUTO PLIEGO CARGOS": "numero_auto_pliego_cargos",
-        "ETAPA ACTUAL": "etapa_actual",
-        "ESTADO DEL PROCESO": "estado_proceso",
-        "OBSERVACIONES": "observaciones",
-        "CREADO POR": "created_by",
-        "FECHA CREACIÓN": "created_at",
-        "ÚLTIMA ACTUALIZACIÓN": "updated_at",
-    }
-
-    DB_CAMPOS = set(HEADER_CAMPO.values())
-
-    def _v(val):
-        if val is None:
-            return None
-        # openpyxl devuelve datetime para celdas formateadas como fecha
-        if isinstance(val, _dt):
-            return val.strftime("%Y-%m-%d")
-        if isinstance(val, date):
-            return val.isoformat()
-        s = str(val).strip()
-        return None if s in ("", "nan", "None", "#VALUE!", "#N/A", "#REF!", "—") else s
-
-    ws_name = "Base Expedientes"
-    if ws_name not in wb.sheetnames:
-        return RedirectResponse("/importar?msg=error_hoja", status_code=303)
-
-    ws = wb[ws_name]
-
-    # Construir mapa col_index → campo usando la fila de encabezados
-    header_row = [str(ws.cell(1, c).value or "").strip().upper() for c in range(1, ws.max_column + 1)]
-    col_campo = {}
-    for ci, h in enumerate(header_row):
-        campo = HEADER_CAMPO.get(h)
-        if campo and campo in DB_CAMPOS:
-            col_campo[ci] = campo
-
     conn = get_db()
-
-    # Respaldo de Seguimiento Mensual ANTES del wipe: el DELETE de abajo dispara
-    # ON DELETE CASCADE sobre seguimiento_mensual (FK a expedientes.id). Como el
-    # reimport asigna IDs nuevos, sin este respaldo se pierde TODO el historial
-    # de seguimiento de TODOS los expedientes en cada reimportación.
-    seguimiento_backup = [dict(r) for r in conn.execute("""
-        SELECT e.n_expediente, e.anio AS exp_anio,
-               sm.anio AS sm_anio, sm.mes, sm.descripcion, sm.created_by
-        FROM seguimiento_mensual sm
-        JOIN expedientes e ON e.id = sm.expediente_id
-    """).fetchall()]
-
-    # No se borran los registros en papelera (eliminado_en IS NOT NULL): un
-    # reimport de Excel no debe anular la papelera de reciclaje.
-    conn.execute("DELETE FROM expedientes WHERE eliminado_en IS NULL")
-    count = 0
-    nuevo_id_por_clave: dict[tuple, int] = {}
     try:
-        for row in ws.iter_rows(min_row=2, values_only=True):
-            if not any(v for v in row if v is not None):
-                continue
-            datos = {campo: _v(row[ci]) if ci < len(row) else None
-                     for ci, campo in col_campo.items()}
-            if not datos.get("n_expediente"):
-                continue
-            campos_ins = list(datos.keys())
-            cur = conn.execute(
-                f"INSERT INTO expedientes ({', '.join(campos_ins)}) VALUES ({', '.join(['?']*len(campos_ins))})",
-                [datos[c] for c in campos_ins],
-            )
-            nuevo_id_por_clave[(datos.get("n_expediente"), datos.get("anio"))] = cur.lastrowid
-            count += 1
-
-        # Restaurar seguimiento mensual para los expedientes que sigan presentes
-        # en el Excel reimportado (mismo n_expediente + año), re-vinculado al nuevo id.
-        restaurados = 0
-        for sb in seguimiento_backup:
-            nuevo_id = nuevo_id_por_clave.get((sb["n_expediente"], sb["exp_anio"]))
-            if nuevo_id:
-                conn.execute(
-                    """INSERT INTO seguimiento_mensual
-                           (expediente_id, anio, mes, descripcion, created_by)
-                       VALUES (?,?,?,?,?)
-                       ON CONFLICT(expediente_id, anio, mes) DO UPDATE SET
-                           descripcion = excluded.descripcion,
-                           created_by  = excluded.created_by""",
-                    (nuevo_id, sb["sm_anio"], sb["mes"], sb["descripcion"], sb["created_by"]),
-                )
-                restaurados += 1
-
+        res = importar_libro_expedientes(conn, wb)
         conn.commit()
+    except ValueError as e:
+        conn.rollback()
+        conn.close()
+        motivo = str(e)
+        if motivo == "hoja":
+            return RedirectResponse("/importar?msg=error_hoja", status_code=303)
+        return RedirectResponse(f"/importar?msg=error_{motivo}", status_code=303)
     except Exception:
         conn.rollback()
         conn.close()
         return RedirectResponse("/importar?msg=error_import", status_code=303)
     conn.close()
-    registrar_log(user, "IMPORTAR", _MOD, f"{count} expedientes, {restaurados} seguimientos preservados")
-    return RedirectResponse(f"/expedientes?msg=importado_{count}", status_code=303)
+    registrar_log(
+        user, "IMPORTAR", _MOD,
+        f"{res['insertados']} expedientes (hoja '{res['hoja']}'), {res['seguimientos']} seguimientos preservados, "
+        f"{len(res['correcciones'])} correcciones automáticas",
+    )
+    return RedirectResponse(f"/expedientes?msg=importado_{res['insertados']}", status_code=303)
 
 
 @router.get("/autos", response_class=HTMLResponse)

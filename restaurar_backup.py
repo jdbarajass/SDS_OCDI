@@ -22,7 +22,7 @@ Al restaurar:
       funcionó, para que los backups nuevos de este PC usen la MISMA
       contraseña que los anteriores.
 
-Ver RESTAURACION.md para el plan de continuidad completo.
+Ver docs/RESTAURACION.md para el plan de continuidad completo.
 """
 
 import getpass
@@ -317,7 +317,7 @@ def restaurar(zip_path: Path) -> int:
         return 1
     print("✔ La aplicación arranca correctamente con los datos restaurados. Registros:")
     _resumen_tablas(_conteos(BD_PRODUCCION))
-    print("\n✅ RESTAURACIÓN COMPLETA. Siguiente paso: iniciar.bat (ver RESTAURACION.md, Paso 5).")
+    print("\n✅ RESTAURACIÓN COMPLETA. Siguiente paso: iniciar.bat (ver docs/RESTAURACION.md, Paso 5).")
     return 0
 
 

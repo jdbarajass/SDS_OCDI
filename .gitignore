@@ -31,6 +31,9 @@ env/
 *.swo
 
 # Archivos de referencia / documentos locales (no son parte del código)
+docs/referencia/
+*.docx
+~$*
 *.pdf
 *.xlsx
 *.xls

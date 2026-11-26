@@ -2,15 +2,15 @@
 {% if modo == 'nuevo' %}
 {% set titulo = "Nuevo Expediente" %}
 {% elif modo == 'editar' %}
-{% set titulo = "Editar Expediente " ~ r.n_expediente %}
+{% set titulo = "Editar Expediente " ~ (r.item or r.n_expediente) %}
 {% else %}
-{% set titulo = "Expediente " ~ r.n_expediente %}
+{% set titulo = "Expediente " ~ (r.item or r.n_expediente) %}
 {% endif %}
 {% block title %}{{ titulo }}{% endblock %}
 {% block heading %}
 {% if modo == 'nuevo' %}➕ Nuevo Expediente
-{% elif modo == 'editar' %}✏️ Editar Expediente <strong>{{ r.n_expediente }}</strong>
-{% else %}📁 Expediente <strong>{{ r.n_expediente }}</strong>
+{% elif modo == 'editar' %}✏️ Editar Expediente <strong>{{ r.item or r.n_expediente }}</strong>
+{% else %}📁 Expediente <strong>{{ r.item or r.n_expediente }}</strong>
 {% endif %}
 {% endblock %}
 
@@ -35,6 +35,7 @@
 .field-label { font-size:11.5px; font-weight:700; color:#374151; display:block; margin-bottom:4px; }
 .field-hint  { font-size:10.5px; color:#94a3b8; margin-top:2px; }
 .form-control { width:100%; padding:7px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; box-sizing:border-box; }
+.form-control.ro { background:#f8fafc; min-height:34px; }
 .form-control:focus { border-color:#1B4F8A; outline:none; box-shadow:0 0 0 2px rgba(27,79,138,.15); }
 select.form-control { background-color:#fff; }
 .semaforo-badge { display:inline-flex; align-items:center; gap:5px; padding:4px 10px; border-radius:10px; font-size:12px; font-weight:700; margin-top:6px; }
@@ -72,465 +73,231 @@ select.form-control { background-color:#fff; }
 <form method="post" action="{{ '/expediente/nuevo' if modo == 'nuevo' else '/expediente/' ~ r.id ~ '/editar' }}">
 {% endif %}
 
-<!-- ══ SECCIÓN 1: Identificación ══════════════════════════════════════════════ -->
+{# ── Macros de campos (ro = solo lectura / modo ver) ───────────────────────── #}
+{% macro f_texto(ro, name, label, valor, placeholder='', lista='', upper=True, hint='') -%}
+<div>
+    <label class="field-label">{{ label|safe }}</label>
+    {% if hint %}<div class="field-hint" style="margin-bottom:4px">{{ hint }}</div>{% endif %}
+    {% if ro %}
+    <div class="form-control ro">{{ valor or '—' }}</div>
+    {% else %}
+    <input type="text" name="{{ name }}" id="f-{{ name }}" class="form-control" value="{{ valor or '' }}"
+           {% if placeholder %}placeholder="{{ placeholder }}"{% endif %}
+           {% if lista %}list="{{ lista }}"{% endif %}
+           {% if upper %}style="text-transform:uppercase" oninput="this.value=this.value.toUpperCase()"{% endif %}>
+    {% endif %}
+</div>
+{%- endmacro %}
+
+{% macro f_area(ro, name, label, valor, filas=3) -%}
+<div style="margin-top:12px">
+    <label class="field-label">{{ label|safe }}</label>
+    {% if ro %}
+    <div class="form-control ro" style="min-height:60px;white-space:pre-wrap">{{ valor or '—' }}</div>
+    {% else %}
+    <textarea name="{{ name }}" class="form-control" rows="{{ filas }}" style="resize:vertical">{{ valor or '' }}</textarea>
+    {% endif %}
+</div>
+{%- endmacro %}
+
+{% macro f_fecha(ro, name, label, valor, onchange='') -%}
+<div>
+    <label class="field-label">{{ label|safe }}</label>
+    {% if ro %}
+    <div class="form-control ro">{% if valor and valor|length >= 10 and valor[4] == '-' %}{{ valor[8:10] }}/{{ valor[5:7] }}/{{ valor[:4] }}{% else %}{{ valor or '—' }}{% endif %}</div>
+    {% else %}
+    <input type="date" name="{{ name }}" id="f-{{ name }}" class="form-control" value="{{ (valor or '')[:10] }}"
+           {% if onchange %}onchange="{{ onchange }}"{% endif %}>
+    {% endif %}
+</div>
+{%- endmacro %}
+
+{% macro f_select(ro, name, label, valor, opciones, vacio='— Seleccionar —', onchange='', defecto='') -%}
+<div>
+    <label class="field-label">{{ label|safe }}</label>
+    {% if ro %}
+    <div class="form-control ro">{{ valor or defecto or '—' }}</div>
+    {% else %}
+    {% set actual = valor or defecto %}
+    <select name="{{ name }}" id="f-{{ name }}" class="form-control" {% if onchange %}onchange="{{ onchange }}"{% endif %}>
+        {% if vacio %}<option value="">{{ vacio }}</option>{% endif %}
+        {% for o in opciones %}
+        <option value="{{ o }}" {% if actual|string == o|string %}selected{% endif %}>{{ o }}</option>
+        {% endfor %}
+        {# valor histórico que ya no está en la lista: se conserva visible y seleccionado #}
+        {% if actual and actual|string not in opciones|map('string')|list %}
+        <option value="{{ actual }}" selected>{{ actual }} (histórico)</option>
+        {% endif %}
+    </select>
+    {% endif %}
+</div>
+{%- endmacro %}
+
+{% macro semaforo(id, alerta, etiqueta, fecha) -%}
+<div id="{{ id }}" style="margin-top:10px">
+    {% if alerta %}
+    {% if alerta.dias is not none %}
+    <span class="semaforo-badge sem-{{ alerta.clase }}">
+        {% if alerta.clase == 'vencido' %}🔴{% elif alerta.clase == 'proximo' %}🟡{% else %}🟢{% endif %}
+        {{ etiqueta }}: {{ alerta.texto }}{% if fecha %} · {{ fecha[8:10] }}/{{ fecha[5:7] }}/{{ fecha[:4] }}{% endif %}
+    </span>
+    {% elif fecha %}
+    <span class="semaforo-badge sem-sin-plazo">⚪ {{ etiqueta }}: {{ alerta.texto }} · {{ fecha[8:10] }}/{{ fecha[5:7] }}/{{ fecha[:4] }}</span>
+    {% endif %}
+    {% endif %}
+</div>
+{%- endmacro %}
+
+{% set ro = readonly %}
+{% set si_no = ['NO', 'SI'] %}
+
+<!-- ══ 1. Identificación ═════════════════════════════════════════════════════ -->
 <div class="form-section">
     <div class="form-section-title">📋 Identificación del Expediente</div>
     <div class="form-grid fg-4">
         <div>
             <label class="field-label">N. EXPEDIENTE <span style="color:#dc2626">*</span></label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.n_expediente or '—' }}</div>
+            {% if ro %}
+            <div class="form-control ro">{{ r.n_expediente or '—' }}</div>
             {% else %}
-            <input type="text" name="n_expediente" class="form-control"
+            <input type="text" name="n_expediente" id="f-n_expediente" class="form-control"
                    value="{{ r.n_expediente if r else proximo_n }}"
-                   style="text-transform:uppercase" oninput="this.value=this.value.toUpperCase()" required>
-            <div class="field-hint">Auto-generado: {{ proximo_n if modo == 'nuevo' else '' }}</div>
+                   style="text-transform:uppercase" oninput="this.value=this.value.toUpperCase();sugerirItem()" required>
+            {% if modo == 'nuevo' %}<div class="field-hint">Consecutivo sugerido del año: {{ proximo_n }}</div>{% endif %}
             {% endif %}
         </div>
+        {% if ro %}
+        {{ f_texto(ro, 'anio', 'AÑO', r.anio) }}
+        {% else %}
         <div>
-            <label class="field-label">AÑO</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.anio or '—' }}</div>
-            {% else %}
-            <select name="anio" class="form-control">
+            <label class="field-label">AÑO <span style="color:#dc2626">*</span></label>
+            {% set anio_sel = (r.anio or anio_actual or '')|string %}
+            <select name="anio" id="f-anio" class="form-control" onchange="sugerirItem()" required>
                 <option value="">— Seleccionar —</option>
-                {% for y in range(2025, 2019, -1) %}
-                <option value="{{ y }}" {% if (r.anio or '')|string == y|string %}selected{% endif %}>{{ y }}</option>
+                {% for y in anios_form %}
+                <option value="{{ y }}" {% if anio_sel == y|string %}selected{% endif %}>{{ y }}</option>
                 {% endfor %}
+                {% if r.anio and r.anio not in anios_form %}<option value="{{ r.anio }}" selected>{{ r.anio }}</option>{% endif %}
             </select>
-            {% endif %}
         </div>
-        <div>
-            <label class="field-label">MES</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.mes or '—' }}</div>
-            {% else %}
-            <select name="mes" class="form-control">
-                <option value="">— Seleccionar —</option>
-                {% for m in meses %}
-                <option value="{{ m }}" {% if r.mes == m %}selected{% endif %}>{{ m }}</option>
-                {% endfor %}
-            </select>
-            {% endif %}
-        </div>
-        <div>
-            <label class="field-label">TIPO EXPEDIENTE</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.tipo_expediente or '—' }}</div>
-            {% else %}
-            <select name="tipo_expediente" class="form-control">
-                <option value="">— Seleccionar —</option>
-                {% for t in tipos_expediente %}
-                <option value="{{ t }}" {% if r.tipo_expediente == t %}selected{% endif %}>{{ t }}</option>
-                {% endfor %}
-            </select>
-            {% endif %}
-        </div>
+        {% endif %}
+        {{ f_texto(ro, 'item', 'ITEM (N° expediente-año)', r.item, placeholder='Ej: 001-2026') }}
+        {{ f_select(ro, 'mes', 'MES', r.mes, meses) }}
+    </div>
+    <div class="form-grid fg-4" style="margin-top:12px">
+        {{ f_select(ro, 'tipo_expediente', 'TIPO DE EXPEDIENTE', r.tipo_expediente, tipos_expediente) }}
+        {{ f_select(ro, 'medio_ingreso', 'CANAL DE INGRESO DEL PROCESO', r.medio_ingreso, medios_ingreso) }}
+        {{ f_texto(ro, 'n_radicado', 'N. RADICADO COMUNICACIÓN INICIAL', r.n_radicado) }}
+        {{ f_fecha(ro, 'fecha_radicado', 'FECHA RADICADO COMUNICACIÓN', r.fecha_radicado) }}
     </div>
     <div class="form-grid fg-3" style="margin-top:12px">
-        <div>
-            <label class="field-label">MEDIO DE INGRESO A LA OFICINA</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.medio_ingreso or '—' }}</div>
-            {% else %}
-            <select name="medio_ingreso" class="form-control">
-                <option value="">— Seleccionar —</option>
-                {% for m in medios_ingreso %}
-                <option value="{{ m }}" {% if r.medio_ingreso == m %}selected{% endif %}>{{ m }}</option>
-                {% endfor %}
-            </select>
-            {% endif %}
-        </div>
-        <div>
-            <label class="field-label">N. RADICADO</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.n_radicado or '—' }}</div>
-            {% else %}
-            <input type="text" name="n_radicado" class="form-control"
-                   value="{{ r.n_radicado or '' }}"
-                   style="text-transform:uppercase" oninput="this.value=this.value.toUpperCase()">
-            {% endif %}
-        </div>
-        <div>
-            <label class="field-label">FECHA RADICADO</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.fecha_radicado or '—' }}</div>
-            {% else %}
-            <input type="date" name="fecha_radicado" class="form-control" value="{{ r.fecha_radicado or '' }}">
-            {% endif %}
-        </div>
-    </div>
-    <div class="form-grid fg-2" style="margin-top:12px">
-        <div>
-            <label class="field-label">ABOGADO ASIGNADO</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.abogado_asignado or '—' }}</div>
-            {% else %}
-            <select name="abogado_asignado" class="form-control">
-                <option value="">— Seleccionar abogado —</option>
-                {% for a in abogados %}
-                <option value="{{ a }}" {% if r.abogado_asignado == a %}selected{% endif %}>{{ a }}</option>
-                {% endfor %}
-            </select>
-            {% endif %}
-        </div>
-        <div>
-            <label class="field-label">IMPEDIMENTO</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.impedimento or 'NO' }}</div>
-            {% else %}
-            <select name="impedimento" class="form-control">
-                <option value="NO" {% if (r.impedimento or 'NO') == 'NO' %}selected{% endif %}>NO</option>
-                <option value="SI" {% if r.impedimento == 'SI' %}selected{% endif %}>SI</option>
-            </select>
-            {% endif %}
-        </div>
+        {{ f_fecha(ro, 'fecha_reparto', 'FECHA DE REPARTO', r.fecha_reparto) }}
+        {{ f_select(ro, 'abogado_asignado', 'NOMBRE ABOGADO RESPONSABLE', r.abogado_asignado, abogados, vacio='— Seleccionar abogado —') }}
+        {{ f_select(ro, 'impedimento', 'IMPEDIMENTO', r.impedimento, si_no, vacio='', defecto='NO') }}
     </div>
 </div>
 
-<!-- ══ SECCIÓN 2: Origen e Involucrados ══════════════════════════════════════ -->
+<!-- ══ 2. Origen y hechos ════════════════════════════════════════════════════ -->
 <div class="form-section">
-    <div class="form-section-title">🏛 Origen e Involucrados</div>
+    <div class="form-section-title">🏛 Origen y Descripción de los Hechos</div>
     <div class="form-grid fg-2">
+        {{ f_texto(ro, 'entidad_origen', 'ENTIDAD REMITENTE', r.entidad_origen, lista='entidades-sugeridas') }}
+        {{ f_texto(ro, 'quejoso', 'QUEJOSO Y/O INFORMANTE', r.quejoso) }}
+    </div>
+    {% if not ro %}
+    <datalist id="entidades-sugeridas">{% for e in entidades_sugeridas %}<option value="{{ e }}">{% endfor %}</datalist>
+    {% endif %}
+    {{ f_area(ro, 'asunto', 'DESCRIPCIÓN CLARA Y DETALLADA DE LOS HECHOS', r.asunto, 3) }}
+</div>
+
+<!-- ══ 3. Fecha de los hechos y prescripción ═════════════════════════════════ -->
+<div class="form-section">
+    <div class="form-section-title">📅 Conducta, Fecha de los Hechos y Prescripción</div>
+    <div class="form-grid fg-3">
+        {{ f_select(ro, 'tipo_conducta', 'CONDUCTA INSTANTÁNEA / PERMANENTE O CONTINUADA / OMISIVA', r.tipo_conducta, tipos_conducta, onchange='calcularPrescripcion()') }}
         <div>
-            <label class="field-label">ENTIDAD ORIGEN DEL PROCESO Y/O PERSONA</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.entidad_origen or '—' }}</div>
+            <label class="field-label">FECHA DE LOS HECHOS <span style="color:#64748b;font-weight:400">(texto libre)</span></label>
+            {% if ro %}
+            <div class="form-control ro">{{ r.fecha_hechos_obs or r.fecha_hechos or '—' }}</div>
             {% else %}
-            <input type="text" name="entidad_origen" class="form-control" list="entidades-sugeridas"
-                   value="{{ r.entidad_origen or '' }}"
-                   style="text-transform:uppercase" oninput="this.value=this.value.toUpperCase()">
-            <datalist id="entidades-sugeridas">
-                {% for e in entidades_sugeridas %}
-                <option value="{{ e }}">
-                {% endfor %}
-            </datalist>
+            <input type="text" name="fecha_hechos_obs" id="f-fecha_hechos_obs" class="form-control"
+                   value="{{ r.fecha_hechos_obs or '' }}" placeholder='Ej: 15/03/2024 · "AÑO 2023" · "2022-2023"'
+                   oninput="calcularPrescripcion()">
             {% endif %}
         </div>
         <div>
-            <label class="field-label">QUEJOSO</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.quejoso or '—' }}</div>
+            <label class="field-label">FECHA POSIBLE PRESCRIPCIÓN <span style="color:#64748b;font-weight:400">(texto libre)</span></label>
+            {% if ro %}
+            <div class="form-control ro">{{ r.fecha_posible_prescripcion or '—' }}</div>
             {% else %}
-            <input type="text" name="quejoso" class="form-control"
-                   value="{{ r.quejoso or '' }}"
-                   style="text-transform:uppercase" oninput="this.value=this.value.toUpperCase()">
+            <input type="text" name="fecha_posible_prescripcion" id="f-fecha_posible_prescripcion" class="form-control"
+                   value="{{ r.fecha_posible_prescripcion or '' }}" placeholder='Ej: 18/08/2031 · "marzo de 2029" · 2030'
+                   oninput="calcularPrescripcion()">
             {% endif %}
         </div>
     </div>
-    <div style="margin-top:12px">
-        <label class="field-label">ASUNTO</label>
-        {% if readonly %}
-        <div class="form-control" style="background:#f8fafc;min-height:60px">{{ r.asunto or '—' }}</div>
-        {% else %}
-        <textarea name="asunto" class="form-control" rows="2"
-                  style="text-transform:uppercase;resize:vertical"
-                  oninput="this.value=this.value.toUpperCase()">{{ r.asunto or '' }}</textarea>
+    <div class="field-hint" style="margin-top:6px">
+        Semáforo de prescripción: usa la <strong>fecha posible prescripción</strong>; si está vacía, la <strong>fecha de los hechos + 5 años</strong>
+        (conducta permanente/continuada u omisiva: desde el último hecho). Si solo hay año o mes, el cálculo es aproximado (≈) y toma el inicio de ese periodo.
+    </div>
+    <div id="sem-prescripcion" style="margin-top:10px">
+        {% set ap = r.alerta_prescripcion if r else none %}
+        {% if ap and ap.dias is not none %}
+        <span class="semaforo-badge sem-{{ ap.clase }}">
+            {% if ap.clase == 'vencido' %}🔴{% elif ap.clase == 'proximo' %}🟡{% else %}🟢{% endif %}
+            PRESCRIPCIÓN: {{ ap.texto }}{% if r.fecha_prescripcion %} · {{ r.fecha_prescripcion[8:10] }}/{{ r.fecha_prescripcion[5:7] }}/{{ r.fecha_prescripcion[:4] }}{% endif %}
+            <span style="font-weight:400">— {{ r.prescripcion_fuente }}</span>
+        </span>
+        {% elif ap and r.fecha_prescripcion %}
+        <span class="semaforo-badge sem-sin-plazo">⚪ PRESCRIPCIÓN: {{ ap.texto }}</span>
         {% endif %}
     </div>
 </div>
 
-<!-- ══ SECCIÓN 3: Apertura Indagación Previa ═════════════════════════════════ -->
+<!-- ══ 4. Indagación previa ═════════════════════════════════════════════════ -->
 <div class="form-section">
     <div class="form-section-title">🔍 Indagación Previa</div>
     <div class="form-grid fg-3">
-        <div>
-            <label class="field-label">FECHA DE APERTURA EXPEDIENTE</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.fecha_apertura_expediente or '—' }}</div>
-            {% else %}
-            <input type="date" name="fecha_apertura_expediente" class="form-control" value="{{ r.fecha_apertura_expediente or '' }}">
-            {% endif %}
-        </div>
-        <div>
-            <label class="field-label">N° AUTO DE APERTURA INDAGACIÓN PREVIA</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.numero_auto_apertura_ind or '—' }}</div>
-            {% else %}
-            <input type="text" name="numero_auto_apertura_ind" class="form-control"
-                   value="{{ r.numero_auto_apertura_ind or '' }}"
-                   placeholder="Ej: 010-2023"
-                   style="text-transform:uppercase" oninput="this.value=this.value.toUpperCase()">
-            {% endif %}
-        </div>
-        <div>
-            <label class="field-label">FECHA DEL AUTO <span style="color:#64748b;font-weight:400">(base para vencimiento)</span></label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.fecha_auto_apertura_ind or '—' }}</div>
-            {% else %}
-            <input type="date" name="fecha_auto_apertura_ind" class="form-control"
-                   value="{{ r.fecha_auto_apertura_ind or '' }}"
-                   id="fecha-auto-ind" onchange="calcularVencInd()">
-            {% endif %}
-        </div>
+        {{ f_select(ro, 'etapa_actual', 'ETAPA PROCESAL ACTUAL', r.etapa_actual, etapas) }}
+        {{ f_fecha(ro, 'fecha_auto_apertura_ind', 'FECHA DE APERTURA INDAGACIÓN PREVIA <span style="color:#64748b;font-weight:400">(base del vencimiento: 6 meses)</span>', r.fecha_auto_apertura_ind, 'calcularVencInd()') }}
+        {{ f_texto(ro, 'numero_auto_apertura_ind', 'N° AUTO DE APERTURA INDAGACIÓN PREVIA', r.numero_auto_apertura_ind, placeholder='Ej: 010-2023') }}
     </div>
-    <!-- Semáforo VENCIMIENTO INDAGACIÓN PREVIA (col P = 6 meses desde fecha del auto) -->
-    {% if modo == 'ver' or (r and r.fecha_auto_apertura_ind) %}
-    <div id="semaforo-ind-wrap" style="margin-top:10px">
-        {% if r.alerta_ind %}
-        {% set ai = r.alerta_ind %}
-        <span class="semaforo-badge sem-{{ ai.clase }}">
-            {% if ai.clase == 'vencido' %}🔴{% elif ai.clase == 'proximo' %}🟡{% else %}🟢{% endif %}
-            VENCIMIENTO ETAPA IND.: {{ ai.texto }}
-            {% if r.fecha_vencimiento_ind %} · {{ r.fecha_vencimiento_ind }}{% endif %}
-        </span>
-        {% endif %}
-    </div>
-    {% else %}
-    <div id="semaforo-ind-wrap" style="margin-top:10px"></div>
-    {% endif %}
-    <div class="form-grid fg-2" style="margin-top:12px">
-        <div>
-            <label class="field-label">FECHA ÚLTIMA ACTUACIÓN EN INDAGACIÓN PREVIA</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.fecha_ultima_act_indagacion or '—' }}</div>
-            {% else %}
-            <input type="date" name="fecha_ultima_act_indagacion" class="form-control" value="{{ r.fecha_ultima_act_indagacion or '' }}">
-            {% endif %}
-        </div>
-        <div>
-            <label class="field-label">N° AUTO ÚLTIMA ACTUACIÓN</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.numero_auto_ultima_act_ind or '—' }}</div>
-            {% else %}
-            <input type="text" name="numero_auto_ultima_act_ind" class="form-control"
-                   value="{{ r.numero_auto_ultima_act_ind or '' }}"
-                   style="text-transform:uppercase" oninput="this.value=this.value.toUpperCase()">
-            {% endif %}
-        </div>
-    </div>
+    {{ semaforo('semaforo-ind-wrap', r.alerta_ind if r else none, 'VENCIMIENTO INDAGACIÓN PREVIA', r.fecha_vencimiento_ind if r else none) }}
 </div>
 
-<!-- ══ SECCIÓN 4: Tipología y Clasificación ══════════════════════════════════ -->
+<!-- ══ 5. Investigación disciplinaria y prórroga ═════════════════════════════ -->
 <div class="form-section">
-    <div class="form-section-title">⚖️ Tipología y Clasificación</div>
-
-    <!-- TIPOLOGÍA (dropdown buscable con árbol) -->
-    <div style="margin-bottom:14px">
-        <label class="field-label">TIPOLOGÍA</label>
-        {% if readonly %}
-        <div class="form-control" style="background:#f8fafc">{{ r.tipologia or '—' }}</div>
-        {% else %}
-        <div class="dropdown-buscable" id="db-tipologia">
-            <input type="hidden" name="tipologia" id="tipologia-val" value="{{ r.tipologia or '' }}">
-            <input type="text" class="db-input" id="tipologia-display"
-                   value="{{ r.tipologia or '' }}"
-                   placeholder="Escriba para buscar tipología o haga clic para navegar..."
-                   autocomplete="off" readonly
-                   onclick="abrirDropdown('tipologia')" style="cursor:pointer">
-        </div>
-        {% endif %}
-    </div>
-
-    <div class="form-grid fg-3">
-        <div>
-            <label class="field-label">RELACIONADO SINIESTRO O PÉRDIDA</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.relacionado_siniestro or 'NO' }}</div>
-            {% else %}
-            <select name="relacionado_siniestro" class="form-control" onchange="toggleSiniestro(this.value)">
-                <option value="NO" {% if (r.relacionado_siniestro or 'NO') == 'NO' %}selected{% endif %}>NO</option>
-                <option value="SI" {% if r.relacionado_siniestro == 'SI' %}selected{% endif %}>SI</option>
-            </select>
-            {% endif %}
-        </div>
-        <div id="campo-resp-siniestro" {% if not r.relacionado_siniestro or r.relacionado_siniestro == 'NO' %}style="display:none"{% endif %}>
-            <label class="field-label">RESPONSABLE DEL BIEN SINIESTRO</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.responsable_siniestro or '—' }}</div>
-            {% else %}
-            <input type="text" name="responsable_siniestro" class="form-control"
-                   value="{{ r.responsable_siniestro or '' }}"
-                   style="text-transform:uppercase" oninput="this.value=this.value.toUpperCase()">
-            {% endif %}
-        </div>
-        <div>
-            <label class="field-label">RELACIONADO MALTRATO O ACOSO LABORAL</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.relacionado_maltrato or 'NO' }}</div>
-            {% else %}
-            <select name="relacionado_maltrato" class="form-control">
-                <option value="NO" {% if (r.relacionado_maltrato or 'NO') == 'NO' %}selected{% endif %}>NO</option>
-                <option value="SI" {% if r.relacionado_maltrato == 'SI' %}selected{% endif %}>SI</option>
-            </select>
-            {% endif %}
-        </div>
-        <div>
-            <label class="field-label">RELACIONADO HECHO DE CORRUPCIÓN</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.relacionado_corrupcion or 'NO' }}</div>
-            {% else %}
-            <select name="relacionado_corrupcion" class="form-control">
-                <option value="NO" {% if (r.relacionado_corrupcion or 'NO') == 'NO' %}selected{% endif %}>NO</option>
-                <option value="SI" {% if r.relacionado_corrupcion == 'SI' %}selected{% endif %}>SI</option>
-            </select>
-            {% endif %}
-        </div>
-        <div style="grid-column:span 2">
-            <label class="field-label">VALORES INSTITUCIONALES COMPROMETIDOS</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.valores_institucionales or '—' }}</div>
-            {% else %}
-            <input type="text" name="valores_institucionales" class="form-control" list="valores-sugeridos"
-                   value="{{ r.valores_institucionales or '' }}"
-                   style="text-transform:uppercase" oninput="this.value=this.value.toUpperCase()">
-            <datalist id="valores-sugeridos">
-                {% for v in valores_sugeridos %}
-                <option value="{{ v }}">
-                {% endfor %}
-            </datalist>
-            {% endif %}
-        </div>
-    </div>
-</div>
-
-<!-- ══ SECCIÓN 5: Fecha de Hechos y Prescripción ═════════════════════════════ -->
-<div class="form-section">
-    <div class="form-section-title">📅 Fecha de Hechos y Prescripción</div>
+    <div class="form-section-title">🔎 Investigación Disciplinaria y Prórroga</div>
     <div class="form-grid fg-2">
-        <div>
-            <label class="field-label">FECHA DE LOS HECHOS (CON OBSERVACIONES)</label>
-            <div class="field-hint" style="margin-bottom:4px">Texto libre — p. ej. "ENERO DE 2023" o "PRIMER SEMESTRE 2022"</div>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.fecha_hechos_obs or '—' }}</div>
-            {% else %}
-            <input type="text" name="fecha_hechos_obs" class="form-control"
-                   value="{{ r.fecha_hechos_obs or '' }}"
-                   placeholder="Descripción aproximada de la fecha"
-                   style="text-transform:uppercase" oninput="this.value=this.value.toUpperCase()">
-            {% endif %}
-        </div>
-        <div>
-            <label class="field-label">FECHA DE LOS HECHOS <span style="color:#64748b;font-weight:400">(para prescripción)</span></label>
-            <div class="field-hint" style="margin-bottom:4px">Puede ser solo año (AAAA), año-mes (AAAA-MM) o fecha completa (AAAA-MM-DD)</div>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.fecha_hechos or '—' }}</div>
-            {% else %}
-            <input type="text" name="fecha_hechos" class="form-control"
-                   value="{{ r.fecha_hechos or '' }}"
-                   placeholder="2022 · 2022-03 · 2022-03-15"
-                   id="fecha-hechos-inp" oninput="calcularPrescripcion()">
-            {% endif %}
-            <!-- Semáforo PRESCRIPCIÓN (5 años desde fecha_hechos) -->
-            {% if r and r.alerta_prescripcion and r.alerta_prescripcion.dias is not none %}
-            {% set ap = r.alerta_prescripcion %}
-            <span class="semaforo-badge sem-{{ ap.clase }}" id="sem-prescripcion">
-                {% if ap.clase == 'vencido' %}🔴{% elif ap.clase == 'proximo' %}🟡{% else %}🟢{% endif %}
-                PRESCRIPCIÓN: {{ ap.texto }}
-                {% if r.fecha_prescripcion %} · {{ r.fecha_prescripcion }}{% endif %}
-            </span>
-            {% else %}
-            <div id="sem-prescripcion"></div>
-            {% endif %}
-        </div>
+        {{ f_fecha(ro, 'fecha_apertura_investigacion', 'FECHA APERTURA INVESTIGACIÓN DISCIPLINARIA <span style="color:#64748b;font-weight:400">(base del vencimiento: 6 meses)</span>', r.fecha_apertura_investigacion, 'calcularVencInv()') }}
+        {{ f_texto(ro, 'numero_auto_apertura_inv', 'N° AUTO DE APERTURA INVESTIGACIÓN DISCIPLINARIA', r.numero_auto_apertura_inv, placeholder='Ej: 343-2023') }}
     </div>
+    {{ semaforo('semaforo-inv-wrap', r.alerta_inv if r else none, 'VENCIMIENTO INVESTIGACIÓN', r.fecha_vencimiento_inv if r else none) }}
+    <div class="form-grid fg-4" style="margin-top:14px">
+        {{ f_select(ro, 'prorroga', 'PRÓRROGA SI/NO', r.prorroga, opciones_prorroga) }}
+        {{ f_texto(ro, 'numero_auto_prorroga', 'N° AUTO DE PRÓRROGA', r.numero_auto_prorroga) }}
+        {{ f_fecha(ro, 'fecha_prorroga', 'FECHA DE PRÓRROGA', r.fecha_prorroga, 'calcularVencProrr()') }}
+        {{ f_select(ro, 'tiempo_prorroga', 'TIEMPO PRÓRROGA (MESES)', r.tiempo_prorroga, tiempos_prorroga, vacio='— 6 meses (por defecto) —', onchange='calcularVencProrr()') }}
+    </div>
+    {{ semaforo('sem-prorroga', r.alerta_prorroga if r else none, 'VENCIMIENTO PRÓRROGA', r.fecha_vencimiento_prorroga if r else none) }}
 </div>
 
-<!-- ══ SECCIÓN 6: Apertura Investigación Disciplinaria ═══════════════════════ -->
+<!-- ══ 6. Disciplinados ══════════════════════════════════════════════════════ -->
 <div class="form-section">
-    <div class="form-section-title">🔎 Investigación Disciplinaria</div>
+    <div class="form-section-title">👤 Disciplinados</div>
     <div class="form-grid fg-3">
-        <div>
-            <label class="field-label">FECHA APERTURA DE INVESTIGACIÓN</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.fecha_apertura_investigacion or '—' }}</div>
-            {% else %}
-            <input type="date" name="fecha_apertura_investigacion" class="form-control"
-                   value="{{ r.fecha_apertura_investigacion or '' }}"
-                   id="fecha-apertura-inv" onchange="calcularVencInv()">
-            {% endif %}
-        </div>
-        <div>
-            <label class="field-label">N° AUTO DE APERTURA DE INVESTIGACIÓN</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.numero_auto_apertura_inv or '—' }}</div>
-            {% else %}
-            <input type="text" name="numero_auto_apertura_inv" class="form-control"
-                   value="{{ r.numero_auto_apertura_inv or '' }}"
-                   placeholder="Ej: 343-2023"
-                   style="text-transform:uppercase" oninput="this.value=this.value.toUpperCase()">
-            {% endif %}
-        </div>
-        <div></div>
+        {{ f_texto(ro, 'nombre_investigado', 'NOMBRES COMPLETOS DE LOS DISCIPLINADOS', r.nombre_investigado) }}
+        {{ f_texto(ro, 'cedula', 'N° DE IDENTIFICACIÓN DEL DISCIPLINADO', r.cedula, upper=False) }}
+        {{ f_texto(ro, 'perfil_investigado', 'CARGO DEL DISCIPLINADO', r.perfil_investigado, lista='cargos-sugeridos') }}
     </div>
-    <!-- Semáforo VENCIMIENTO INVESTIGACIÓN (col AC = 6 meses desde col AA) -->
-    {% if r and r.alerta_inv and r.alerta_inv.dias is not none %}
-    <div id="semaforo-inv-wrap" style="margin-top:8px">
-        {% set ainv = r.alerta_inv %}
-        <span class="semaforo-badge sem-{{ ainv.clase }}">
-            {% if ainv.clase == 'vencido' %}🔴{% elif ainv.clase == 'proximo' %}🟡{% else %}🟢{% endif %}
-            VENCIMIENTO ETAPA INV.: {{ ainv.texto }}
-            {% if r.fecha_vencimiento_inv %} · {{ r.fecha_vencimiento_inv }}{% endif %}
-        </span>
-    </div>
-    {% else %}
-    <div id="semaforo-inv-wrap" style="margin-top:8px"></div>
+    {% if not ro %}
+    <datalist id="cargos-sugeridos">{% for p in perfiles_investigado %}<option value="{{ p }}">{% endfor %}</datalist>
     {% endif %}
-
-    <div class="form-grid fg-2" style="margin-top:12px">
-        <div>
-            <label class="field-label">FECHA ÚLTIMA ACTUACIÓN EN INVESTIGACIÓN</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.fecha_ultima_act_investigacion or '—' }}</div>
-            {% else %}
-            <input type="date" name="fecha_ultima_act_investigacion" class="form-control" value="{{ r.fecha_ultima_act_investigacion or '' }}">
-            {% endif %}
-        </div>
-        <div>
-            <label class="field-label">N° AUTO ÚLTIMA ACTUACIÓN EN INVESTIGACIÓN</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.numero_auto_ultima_act_inv or '—' }}</div>
-            {% else %}
-            <input type="text" name="numero_auto_ultima_act_inv" class="form-control"
-                   value="{{ r.numero_auto_ultima_act_inv or '' }}"
-                   style="text-transform:uppercase" oninput="this.value=this.value.toUpperCase()">
-            {% endif %}
-        </div>
-    </div>
-</div>
-
-<!-- ══ SECCIÓN 7: Investigado ════════════════════════════════════════════════ -->
-<div class="form-section">
-    <div class="form-section-title">👤 Datos del Investigado</div>
-    <div class="form-grid fg-3">
-        <div>
-            <label class="field-label">NOMBRE INVESTIGADO</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.nombre_investigado or '—' }}</div>
-            {% else %}
-            <input type="text" name="nombre_investigado" class="form-control"
-                   value="{{ r.nombre_investigado or '' }}"
-                   style="text-transform:uppercase" oninput="this.value=this.value.toUpperCase()">
-            {% endif %}
-        </div>
-        <div>
-            <label class="field-label">CÉDULA</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.cedula or '—' }}</div>
-            {% else %}
-            <input type="text" name="cedula" class="form-control" value="{{ r.cedula or '' }}">
-            {% endif %}
-        </div>
-        <div>
-            <label class="field-label">PERFIL DEL INVESTIGADO</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.perfil_investigado or '—' }}</div>
-            {% else %}
-            <select name="perfil_investigado" class="form-control">
-                <option value="">— Seleccionar —</option>
-                {% for p in perfiles_investigado %}
-                <option value="{{ p }}" {% if r.perfil_investigado == p %}selected{% endif %}>{{ p }}</option>
-                {% endfor %}
-            </select>
-            {% endif %}
-        </div>
-    </div>
-
-    <!-- ÁREA DE ORIGEN INVESTIGADO (dropdown buscable con árbol) -->
+    <!-- ÁREA DE ORIGEN (dropdown buscable con árbol) — campo propio del sistema -->
     <div style="margin-top:12px">
-        <label class="field-label">ÁREA DE ORIGEN DEL INVESTIGADO</label>
-        {% if readonly %}
-        <div class="form-control" style="background:#f8fafc">{{ r.area_origen_investigado or '—' }}</div>
+        <label class="field-label">ÁREA DE ORIGEN DEL DISCIPLINADO <span style="color:#64748b;font-weight:400">(opcional)</span></label>
+        {% if ro %}
+        <div class="form-control ro">{{ r.area_origen_investigado or '—' }}</div>
         {% else %}
         <div class="dropdown-buscable" id="db-entidad">
             <input type="hidden" name="area_origen_investigado" id="entidad-val" value="{{ r.area_origen_investigado or '' }}">
@@ -544,194 +311,89 @@ select.form-control { background-color:#fff; }
     </div>
 </div>
 
-<!-- ══ SECCIÓN 8: Prórroga ═══════════════════════════════════════════════════ -->
+<!-- ══ 7. Tipología y clasificación ══════════════════════════════════════════ -->
 <div class="form-section">
-    <div class="form-section-title">⏳ Prórroga</div>
-    <div class="form-grid fg-4">
-        <div>
-            <label class="field-label">FECHA DE PRÓRROGA</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.fecha_prorroga or '—' }}</div>
-            {% else %}
-            <input type="date" name="fecha_prorroga" class="form-control"
-                   value="{{ r.fecha_prorroga or '' }}"
-                   id="fecha-prorroga" onchange="calcularVencProrr()">
-            {% endif %}
+    <div class="form-section-title">⚖️ Tipología y Clasificación</div>
+    <div style="margin-bottom:4px">
+        <label class="field-label">TIPOLOGÍA DISCIPLINARIA</label>
+        {% if ro %}
+        <div class="form-control ro">{{ r.tipologia or '—' }}</div>
+        {% else %}
+        <div class="dropdown-buscable" id="db-tipologia">
+            <input type="hidden" name="tipologia" id="tipologia-val" value="{{ r.tipologia or '' }}">
+            <input type="text" class="db-input" id="tipologia-display"
+                   value="{{ r.tipologia or '' }}"
+                   placeholder="Escriba para buscar tipología o haga clic para navegar..."
+                   autocomplete="off" readonly
+                   onclick="abrirDropdown('tipologia')" style="cursor:pointer">
         </div>
-        <div>
-            <label class="field-label">N° AUTO DE PRÓRROGA</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.numero_auto_prorroga or '—' }}</div>
-            {% else %}
-            <input type="text" name="numero_auto_prorroga" class="form-control"
-                   value="{{ r.numero_auto_prorroga or '' }}"
-                   style="text-transform:uppercase" oninput="this.value=this.value.toUpperCase()">
-            {% endif %}
+        {% endif %}
+    </div>
+    {{ f_area(ro, 'descripcion_tipologia', 'DESCRIPCIÓN TIPOLOGÍAS ESPECÍFICAS DEL CASO', r.descripcion_tipologia, 2) }}
+    <div class="form-grid fg-4" style="margin-top:12px">
+        {{ f_select(ro, 'relacionado_siniestro', 'RELACIONADO CON SINIESTRO O PÉRDIDA', r.relacionado_siniestro, si_no, vacio='', defecto='NO', onchange="toggleCampo('campo-resp-siniestro', this.value)") }}
+        <div id="campo-resp-siniestro" {% if (r.relacionado_siniestro or 'NO') != 'SI' and not r.responsable_siniestro %}style="display:none"{% endif %}>
+            {{ f_texto(ro, 'responsable_siniestro', 'PRESUNTO RESPONSABLE SINIESTRO', r.responsable_siniestro) }}
         </div>
-        <div>
-            <label class="field-label">TIEMPO PRÓRROGA (MESES)</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.tiempo_prorroga or '—' }}</div>
-            {% else %}
-            <select name="tiempo_prorroga" class="form-control" id="tiempo-prorroga" onchange="calcularVencProrr()">
-                <option value="">— Seleccionar —</option>
-                {% for t in tiempos_prorroga %}
-                <option value="{{ t }}" {% if r.tiempo_prorroga == t %}selected{% endif %}>{{ t }} mes{{ 'es' if t != '1' else '' }}</option>
-                {% endfor %}
-            </select>
-            {% endif %}
+        {{ f_select(ro, 'relacionado_maltrato', 'RELACIONADO CON MALTRATO', r.relacionado_maltrato, si_no, vacio='', defecto='NO', onchange="toggleCampo('campo-resp-maltrato', this.value)") }}
+        <div id="campo-resp-maltrato" {% if (r.relacionado_maltrato or 'NO') != 'SI' and not r.responsable_maltrato %}style="display:none"{% endif %}>
+            {{ f_texto(ro, 'responsable_maltrato', 'PRESUNTO RESPONSABLE DEL MALTRATO', r.responsable_maltrato) }}
         </div>
-        <div style="display:flex;align-items:flex-end">
-            {% if r and r.alerta_prorroga and r.alerta_prorroga.dias is not none %}
-            {% set ap2 = r.alerta_prorroga %}
-            <span class="semaforo-badge sem-{{ ap2.clase }}" id="sem-prorroga">
-                {% if ap2.clase == 'vencido' %}🔴{% elif ap2.clase == 'proximo' %}🟡{% else %}🟢{% endif %}
-                {{ ap2.texto }}{% if r.fecha_vencimiento_prorroga %} · {{ r.fecha_vencimiento_prorroga }}{% endif %}
-            </span>
-            {% else %}
-            <div id="sem-prorroga"></div>
-            {% endif %}
-        </div>
+    </div>
+    <div class="form-grid fg-2" style="margin-top:12px">
+        {{ f_select(ro, 'relacionado_corrupcion', 'RELACIONADO CON HECHO DE CORRUPCIÓN', r.relacionado_corrupcion, si_no, vacio='', defecto='NO') }}
+        {{ f_texto(ro, 'valores_institucionales', 'VALORES INSTITUCIONALES AFECTADOS', r.valores_institucionales, lista='valores-sugeridos') }}
+    </div>
+    {% if not ro %}
+    <datalist id="valores-sugeridos">{% for v in valores_sugeridos %}<option value="{{ v }}">{% endfor %}</datalist>
+    {% endif %}
+</div>
+
+<!-- ══ 8. Última actuación ═══════════════════════════════════════════════════ -->
+<div class="form-section">
+    <div class="form-section-title">📝 Última Actuación Procesal</div>
+    <div class="form-grid fg-2" style="grid-template-columns:2fr 1fr">
+        {{ f_texto(ro, 'ultima_actuacion', 'ÚLTIMA ACTUACIÓN PROCESAL', r.ultima_actuacion, placeholder='Ej: AUTO DE PRUEBAS INDAGACIÓN PREVIA') }}
+        {{ f_fecha(ro, 'fecha_ultimo_impulso', 'FECHA DE ÚLTIMO IMPULSO PROCESAL', r.fecha_ultimo_impulso) }}
     </div>
 </div>
 
-<!-- ══ SECCIÓN 9: Traslado y Acumulación ═════════════════════════════════════ -->
+<!-- ══ 9. Traslado y acumulación ═════════════════════════════════════════════ -->
 <div class="form-section">
     <div class="form-section-title">🔄 Traslado y Acumulación</div>
     <div class="form-grid fg-4">
-        <div>
-            <label class="field-label">N° AUTO TRASLADO</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.numero_auto_traslado or '—' }}</div>
-            {% else %}
-            <input type="text" name="numero_auto_traslado" class="form-control"
-                   value="{{ r.numero_auto_traslado or '' }}"
-                   style="text-transform:uppercase" oninput="this.value=this.value.toUpperCase()">
-            {% endif %}
-        </div>
-        <div>
-            <label class="field-label">FECHA AUTO TRASLADO</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.fecha_auto_traslado or '—' }}</div>
-            {% else %}
-            <input type="date" name="fecha_auto_traslado" class="form-control" value="{{ r.fecha_auto_traslado or '' }}">
-            {% endif %}
-        </div>
-        <div>
-            <label class="field-label">N° AUTO ACUMULACIÓN</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.numero_auto_acumulacion or '—' }}</div>
-            {% else %}
-            <input type="text" name="numero_auto_acumulacion" class="form-control"
-                   value="{{ r.numero_auto_acumulacion or '' }}"
-                   style="text-transform:uppercase" oninput="this.value=this.value.toUpperCase()">
-            {% endif %}
-        </div>
-        <div>
-            <label class="field-label">FECHA AUTO ACUMULACIÓN</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.fecha_auto_acumulacion or '—' }}</div>
-            {% else %}
-            <input type="date" name="fecha_auto_acumulacion" class="form-control" value="{{ r.fecha_auto_acumulacion or '' }}">
-            {% endif %}
-        </div>
+        {{ f_texto(ro, 'numero_auto_traslado', 'N° AUTO DE TRASLADO', r.numero_auto_traslado) }}
+        {{ f_fecha(ro, 'fecha_auto_traslado', 'FECHA AUTO TRASLADO', r.fecha_auto_traslado) }}
+        {{ f_texto(ro, 'numero_auto_acumulacion', 'N° AUTO DE ACUMULACIÓN', r.numero_auto_acumulacion) }}
+        {{ f_fecha(ro, 'fecha_auto_acumulacion', 'FECHA AUTO DE ACUMULACIÓN', r.fecha_auto_acumulacion) }}
     </div>
-    <div style="margin-top:12px">
-        <label class="field-label">EXPEDIENTE AL CUAL SE ACUMULA</label>
-        {% if readonly %}
-        <div class="form-control" style="background:#f8fafc">{{ r.expediente_acumula or '—' }}</div>
-        {% else %}
-        <input type="text" name="expediente_acumula" class="form-control"
-               value="{{ r.expediente_acumula or '' }}"
-               style="text-transform:uppercase" oninput="this.value=this.value.toUpperCase()" style="max-width:300px">
-        {% endif %}
+    <div class="form-grid fg-4" style="margin-top:12px">
+        {{ f_texto(ro, 'expediente_acumula', 'N° DEL EXPEDIENTE AL CUAL SE ACUMULA', r.expediente_acumula, placeholder='Ej: 013-2026') }}
     </div>
 </div>
 
-<!-- ══ SECCIÓN 10: Archivo y Pliego de Cargos ════════════════════════════════ -->
+<!-- ══ 10. Pliego de cargos y archivo ════════════════════════════════════════ -->
 <div class="form-section">
-    <div class="form-section-title">📂 Archivo y Pliego de Cargos</div>
+    <div class="form-section-title">📂 Pliego de Cargos y Archivo</div>
     <div class="form-grid fg-4">
-        <div>
-            <label class="field-label">FECHA AUTO ARCHIVO</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.fecha_auto_archivo or '—' }}</div>
-            {% else %}
-            <input type="date" name="fecha_auto_archivo" class="form-control" value="{{ r.fecha_auto_archivo or '' }}">
-            {% endif %}
-        </div>
-        <div>
-            <label class="field-label">N° AUTO DE ARCHIVO</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.numero_auto_archivo or '—' }}</div>
-            {% else %}
-            <input type="text" name="numero_auto_archivo" class="form-control"
-                   value="{{ r.numero_auto_archivo or '' }}"
-                   style="text-transform:uppercase" oninput="this.value=this.value.toUpperCase()">
-            {% endif %}
-        </div>
-        <div>
-            <label class="field-label">FECHA AUTO PLIEGO DE CARGOS</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.fecha_auto_pliego_cargos or '—' }}</div>
-            {% else %}
-            <input type="date" name="fecha_auto_pliego_cargos" class="form-control" value="{{ r.fecha_auto_pliego_cargos or '' }}">
-            {% endif %}
-        </div>
-        <div>
-            <label class="field-label">N° AUTO PLIEGO DE CARGOS</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.numero_auto_pliego_cargos or '—' }}</div>
-            {% else %}
-            <input type="text" name="numero_auto_pliego_cargos" class="form-control"
-                   value="{{ r.numero_auto_pliego_cargos or '' }}"
-                   style="text-transform:uppercase" oninput="this.value=this.value.toUpperCase()">
-            {% endif %}
-        </div>
+        {{ f_texto(ro, 'numero_auto_pliego_cargos', 'N° AUTO DE PLIEGO DE CARGOS', r.numero_auto_pliego_cargos) }}
+        {{ f_fecha(ro, 'fecha_auto_pliego_cargos', 'FECHA AUTO DE PLIEGO DE CARGOS', r.fecha_auto_pliego_cargos) }}
+        {{ f_texto(ro, 'numero_auto_archivo', 'N° AUTO DE ARCHIVO', r.numero_auto_archivo) }}
+        {{ f_fecha(ro, 'fecha_auto_archivo', 'FECHA AUTO ARCHIVO', r.fecha_auto_archivo) }}
     </div>
+    {{ f_area(ro, 'descripcion_cargos', 'DESCRIPCIÓN CLARA Y DETALLADA DE LOS CARGOS FORMULADOS', r.descripcion_cargos, 3) }}
 </div>
 
-<!-- ══ SECCIÓN 11: Estado General ════════════════════════════════════════════ -->
+<!-- ══ 11. Estado final ═════════════════════════════════════════════════════ -->
 <div class="form-section">
-    <div class="form-section-title">📌 Estado General del Expediente</div>
+    <div class="form-section-title">📌 Estado Final del Proceso</div>
     <div class="form-grid fg-2">
-        <div>
-            <label class="field-label">ETAPA ACTUAL DEL EXPEDIENTE</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.etapa_actual or '—' }}</div>
-            {% else %}
-            <select name="etapa_actual" class="form-control">
-                <option value="">— Seleccionar —</option>
-                {% for e in etapas %}
-                <option value="{{ e }}" {% if r.etapa_actual == e %}selected{% endif %}>{{ e }}</option>
-                {% endfor %}
-            </select>
-            {% endif %}
-        </div>
-        <div>
-            <label class="field-label">ESTADO DEL PROCESO</label>
-            {% if readonly %}
-            <div class="form-control" style="background:#f8fafc">{{ r.estado_proceso or '—' }}</div>
-            {% else %}
-            <select name="estado_proceso" class="form-control">
-                <option value="">— Seleccionar —</option>
-                {% for e in estados %}
-                <option value="{{ e }}" {% if r.estado_proceso == e %}selected{% endif %}>{{ e }}</option>
-                {% endfor %}
-            </select>
-            {% endif %}
+        {{ f_select(ro, 'estado_proceso', 'ESTADO FINAL DEL PROCESO', r.estado_proceso, estados) }}
+        <div class="field-hint" style="align-self:end">
+            Archivo, acumulado, incorporado o trasladado = expediente cerrado: sus plazos dejan de correr y no generan alertas.
         </div>
     </div>
-    <div style="margin-top:12px">
-        <label class="field-label">OBSERVACIONES</label>
-        {% if readonly %}
-        <div class="form-control" style="background:#f8fafc;min-height:60px">{{ r.observaciones or '—' }}</div>
-        {% else %}
-        <textarea name="observaciones" class="form-control" rows="3"
-                  style="resize:vertical;text-transform:uppercase"
-                  oninput="this.value=this.value.toUpperCase()">{{ r.observaciones or '' }}</textarea>
-        {% endif %}
-    </div>
+    {{ f_area(ro, 'observaciones', 'OBSERVACIONES', r.observaciones, 3) }}
 </div>
 
 <!-- ══ MODAL PICKER (Tipología / Área de Origen) ═════════════════════════════ -->
@@ -794,9 +456,11 @@ select.form-control { background-color:#fff; }
     </button>
     <a href="/expedientes" class="btn btn-secondary" style="padding:10px 20px;font-size:14px">Cancelar</a>
     {% if modo == 'editar' %}
-    <form method="post" action="/expediente/{{ r.id }}/eliminar" style="margin:0" onsubmit="return confirm('¿Eliminar expediente {{ r.n_expediente }}? Esta acción no se puede deshacer.')">
-        <button type="submit" class="btn" style="padding:10px 18px;font-size:14px;background:#dc2626;color:#fff;border:none;border-radius:6px;cursor:pointer">🗑️ Eliminar</button>
-    </form>
+    {# formaction: el botón está DENTRO del formulario de edición (no se pueden
+       anidar <form>); envía este mismo formulario a la ruta de eliminar. #}
+    <button type="submit" formaction="/expediente/{{ r.id }}/eliminar" formmethod="post" formnovalidate
+            onclick="return confirm('¿Mover el expediente {{ r.item or r.n_expediente }} a la papelera? Se puede restaurar desde la Papelera.')"
+            class="btn" style="padding:10px 18px;font-size:14px;background:#dc2626;color:#fff;border:none;border-radius:6px;cursor:pointer">🗑️ Eliminar</button>
     {% endif %}
 </div>
 </form>
@@ -820,22 +484,6 @@ function addMonths(dateStr, months) {
     d.setMonth(d.getMonth() + months);
     if (d.getDate() !== orig) d.setDate(0); // desborde de mes
     return d.toISOString().slice(0, 10);
-}
-function addYearsFlexible(fechaStr) {
-    if (!fechaStr) return null;
-    const s = fechaStr.trim();
-    let base;
-    if (/^\d{4}$/.test(s)) {
-        base = new Date(parseInt(s), 0, 1);
-    } else if (/^\d{4}-\d{2}$/.test(s)) {
-        const [y, m] = s.split('-');
-        base = new Date(parseInt(y), parseInt(m) - 1, 1);
-    } else {
-        base = new Date(s + 'T00:00:00');
-    }
-    if (isNaN(base)) return null;
-    base.setFullYear(base.getFullYear() + 5);
-    return base.toISOString().slice(0, 10);
 }
 // Días hábiles Colombia: mismo criterio que app/dias_habiles.py (no cuenta
 // el día de partida, excluye sábados/domingos/festivos).
@@ -874,33 +522,70 @@ function semaforoHtml(label, fechaVenc) {
     else if (dias <= 30){ cls = 'sem-proximo';  ico = '🟡'; }
     else                { cls = 'sem-vigente';  ico = '🟢'; }
     const texto = dias < 0 ? `Vencido hace ${Math.abs(dias)} días hábiles` : `Vence en ${dias} días hábiles`;
-    return `<span class="semaforo-badge ${cls}">${ico} ${label}: ${texto} · ${fechaVenc}</span>`;
+    return `<span class="semaforo-badge ${cls}">${ico} ${label}: ${texto} · ${_fmt(fechaVenc)}</span>`;
 }
 
 // ── Cálculos de semáforo en tiempo real ──────────────────────────────────────
+// Mismas reglas que _enriquecer() en el servidor: 6 meses para indagación e
+// investigación; prórroga = fecha + tiempo (6 meses si está vacío).
+function _fmt(iso) { return iso ? iso.slice(8,10) + '/' + iso.slice(5,7) + '/' + iso.slice(0,4) : ''; }
+function _val(id) { const el = document.getElementById(id); return el ? el.value : ''; }
 function calcularVencInd() {
-    const fv = addMonths(document.getElementById('fecha-auto-ind').value, 6);
-    document.getElementById('semaforo-ind-wrap').innerHTML = semaforoHtml('VENCIMIENTO ETAPA IND.', fv);
+    const fv = addMonths(_val('f-fecha_auto_apertura_ind'), 6);
+    document.getElementById('semaforo-ind-wrap').innerHTML = semaforoHtml('VENCIMIENTO INDAGACIÓN PREVIA', fv);
 }
 function calcularVencInv() {
-    const fv = addMonths(document.getElementById('fecha-apertura-inv').value, 6);
-    document.getElementById('semaforo-inv-wrap').innerHTML = semaforoHtml('VENCIMIENTO ETAPA INV.', fv);
-}
-function calcularPrescripcion() {
-    const fv = addYearsFlexible(document.getElementById('fecha-hechos-inp').value);
-    document.getElementById('sem-prescripcion').innerHTML = semaforoHtml('PRESCRIPCIÓN', fv);
+    const fv = addMonths(_val('f-fecha_apertura_investigacion'), 6);
+    document.getElementById('semaforo-inv-wrap').innerHTML = semaforoHtml('VENCIMIENTO INVESTIGACIÓN', fv);
 }
 function calcularVencProrr() {
-    const fp = document.getElementById('fecha-prorroga').value;
-    const tp = document.getElementById('tiempo-prorroga').value;
-    if (!fp || !tp) { document.getElementById('sem-prorroga').innerHTML = ''; return; }
-    const fv = addMonths(fp, parseInt(tp));
-    document.getElementById('sem-prorroga').innerHTML = semaforoHtml('VENC. PRÓRROGA', fv);
+    const fp = _val('f-fecha_prorroga');
+    const tp = parseInt(_val('f-tiempo_prorroga') || '6');
+    const el = document.getElementById('sem-prorroga');
+    if (!fp) { el.innerHTML = ''; return; }
+    el.innerHTML = semaforoHtml('VENCIMIENTO PRÓRROGA', addMonths(fp, tp));
+}
+// Prescripción: el texto libre lo interpreta el servidor (mismo código que
+// usan la lista y el dashboard), para que el preview nunca difiera.
+let _prescTimer = null;
+function calcularPrescripcion() {
+    clearTimeout(_prescTimer);
+    _prescTimer = setTimeout(async function() {
+        const el = document.getElementById('sem-prescripcion');
+        if (!el) return;
+        const params = new URLSearchParams({
+            presc: _val('f-fecha_posible_prescripcion'),
+            hechos: _val('f-fecha_hechos_obs'),
+            conducta: _val('f-tipo_conducta'),
+        });
+        try {
+            const r = await fetch('/expedientes/api/prescripcion?' + params.toString(), {credentials: 'same-origin'});
+            const d = await r.json();
+            if (!d.fecha) { el.innerHTML = ''; return; }
+            const ico = d.clase === 'vencido' ? '🔴' : d.clase === 'proximo' ? '🟡' : '🟢';
+            el.innerHTML = `<span class="semaforo-badge sem-${escHtml(d.clase)}">${ico} PRESCRIPCIÓN: ${escHtml(d.texto)} · ${_fmt(d.fecha)}`
+                + ` <span style="font-weight:400">— ${escHtml(d.fuente || '')}</span></span>`;
+        } catch (e) { /* sin red: se recalcula al guardar */ }
+    }, 350);
+}
+// ITEM sugerido (NNN-AAAA) mientras no lo hayan escrito a mano
+let _itemManual = !!_val('f-item');
+document.addEventListener('DOMContentLoaded', function() {
+    const it = document.getElementById('f-item');
+    if (it) it.addEventListener('input', function() { _itemManual = !!this.value; });
+    if (it && !it.value) sugerirItem();
+});
+function sugerirItem() {
+    const it = document.getElementById('f-item');
+    if (!it || _itemManual) return;
+    const n = _val('f-n_expediente').trim(), a = _val('f-anio');
+    it.value = (n && a) ? ((/^\d+$/.test(n) ? n.padStart(3, '0') : n) + '-' + a) : '';
 }
 
-// ── Toggle siniestro ──────────────────────────────────────────────────────────
-function toggleSiniestro(val) {
-    document.getElementById('campo-resp-siniestro').style.display = val === 'SI' ? '' : 'none';
+// ── Mostrar/ocultar campo de responsable (siniestro / maltrato) ──────────────
+function toggleCampo(id, val) {
+    const el = document.getElementById(id);
+    if (el) el.style.display = val === 'SI' ? '' : 'none';
 }
 
 // ── Modal Picker (Tipología / Área de Origen) ─────────────────────────────────

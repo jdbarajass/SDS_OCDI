@@ -66,7 +66,18 @@ CREATE TABLE IF NOT EXISTS expedientes (
     observaciones                   TEXT,
     created_at                      TEXT DEFAULT (datetime('now', 'localtime')),
     updated_at                      TEXT DEFAULT (datetime('now', 'localtime')),
-    created_by                      TEXT
+    created_by                      TEXT,
+    -- v5.7 (2026-11-26): columnas del Excel oficial "BASE EXPEDIENTES 2026"
+    item                            TEXT,
+    fecha_reparto                   TEXT,
+    tipo_conducta                   TEXT,
+    descripcion_tipologia           TEXT,
+    responsable_maltrato            TEXT,
+    fecha_posible_prescripcion      TEXT,
+    prorroga                        TEXT,
+    ultima_actuacion                TEXT,
+    fecha_ultimo_impulso            TEXT,
+    descripcion_cargos              TEXT
 );
 
 -- ── ABOGADOS DIGITALES ────────────────────────────────────────────────────────
@@ -525,6 +536,21 @@ def init_db():
         conn.execute("ALTER TABLE logs_actividad ADD COLUMN registro_id INTEGER")
     except Exception:
         pass
+
+    # Migración v5.7 (2026-11-26): columnas nuevas de Base Expedientes tomadas
+    # del Excel oficial "BASE EXPEDIENTES 2026" (ITEM, fecha de reparto, tipo de
+    # conducta, descripción de tipologías, responsable del maltrato, fecha posible
+    # de prescripción (texto libre), prórroga SI/NO, última actuación procesal,
+    # fecha de último impulso y descripción de los cargos formulados).
+    for _col in (
+        "item", "fecha_reparto", "tipo_conducta", "descripcion_tipologia",
+        "responsable_maltrato", "fecha_posible_prescripcion", "prorroga",
+        "ultima_actuacion", "fecha_ultimo_impulso", "descripcion_cargos",
+    ):
+        try:
+            conn.execute(f"ALTER TABLE expedientes ADD COLUMN {_col} TEXT")
+        except Exception:
+            pass
 
     # Migración: papelera de reciclaje (soft-delete) en los 5 módulos de casos.
     # "Eliminar" pasa a marcar eliminado_en/eliminado_por en vez de borrar la fila;

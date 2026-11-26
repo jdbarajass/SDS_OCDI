@@ -17,15 +17,17 @@
     <div class="import-info card">
         <h3>📋 Instrucciones</h3>
         <ol>
-            <li>Seleccione el archivo Excel (<code>.xlsx</code>) exportado desde el sistema.</li>
-            <li>El sistema buscará la hoja <strong>Base Expedientes</strong>.</li>
+            <li>Seleccione el archivo Excel (<code>.xlsx</code>): el exportado desde el sistema <strong>o</strong> el Excel oficial de la oficina (formato "BASE EXPEDIENTES 2026").</li>
+            <li>El sistema busca la hoja <strong>Base Expedientes</strong>; si no existe, usa la primera hoja cuyos encabezados reconozca (por ejemplo <em>Hoja1</em>). Las columnas se identifican por su encabezado, no por su posición.</li>
             <li>La primera fila del archivo se toma como encabezado y se omite.</li>
-            <li>La importación <strong>reemplaza</strong> todos los registros actuales con los del archivo.</li>
+            <li>La importación <strong>reemplaza</strong> todos los registros actuales con los del archivo. Las columnas que el Excel no traiga (p. ej. Observaciones) conservan lo que ya tenía cada expediente (mismo N° y año).</li>
         </ol>
 
         <div class="info-box">
-            <strong>⚠️ Nota:</strong> Las columnas calculadas (vencimientos, prescripción) no están en el Excel
-            y el sistema las recalcula automáticamente al abrir cada expediente.
+            <strong>⚠️ Nota:</strong> Las columnas calculadas (vencimientos, semáforos) se ignoran al importar;
+            el sistema las recalcula automáticamente. "Fecha de los hechos" y "Fecha posible prescripción" se guardan
+            como texto libre, tal como estén escritas. Si una columna de fecha trae un texto que no es fecha, ese texto
+            se guarda en Observaciones para no perderlo.
         </div>
 
         <div class="info-box info-box-tip" style="margin-top:10px; border-left-color:#e67e22; background:#fff8f0">

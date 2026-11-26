@@ -1,7 +1,7 @@
 """
 Smoke test de orden de registro de rutas.
 
-AUDITORIA.md documenta el mismo patrón de bug repetido 2 veces (H1, H8):
+docs/AUDITORIA.md documenta el mismo patrón de bug repetido 2 veces (H1, H8):
 una ruta dinámica de un solo segmento (ej. `/correspondencia/{reg_id}`)
 registrada ANTES que una ruta estática con la misma cantidad de segmentos
 (ej. `/correspondencia/importar-agilsalud`) — FastAPI resuelve por orden
@@ -61,5 +61,5 @@ def test_rutas_estaticas_no_quedan_atrapadas_detras_de_rutas_dinamicas():
 
     assert not conflictos, (
         "Rutas dinámicas registradas antes que una ruta estática que capturarían "
-        f"(patrón H1/H8 de AUDITORIA.md): {conflictos}"
+        f"(patrón H1/H8 de docs/AUDITORIA.md): {conflictos}"
     )

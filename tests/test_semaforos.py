@@ -1,7 +1,7 @@
 """
 Regresión sobre los cálculos de semáforo de SDQS y Correspondencia.
 
-Estos dos cálculos ya causaron bugs reales documentados en AUDITORIA.md:
+Estos dos cálculos ya causaron bugs reales documentados en docs/AUDITORIA.md:
 - H17: el Dashboard de Correspondencia reimplementaba su propio cálculo de
   semáforo y divergía de la Lista (6 de 9 casos verdes en Lista salían
   rojos en Dashboard). Se corrigió centralizando todo en

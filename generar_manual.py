@@ -233,9 +233,10 @@ add_body(
 add_module_table([
     ("Dashboard", "Vista resumen con estadísticas, gráficos por etapa y expedientes próximos a vencer."),
     ("Lista de Expedientes", "Tabla paginada con filtros por año, abogado, etapa, estado y búsqueda libre. Muestra semáforos de vencimiento en color (verde / amarillo / rojo)."),
-    ("Nuevo Expediente", "Formulario de 11 secciones para registrar un expediente completo. Incluye selectores interactivos de Tipología y Área de Origen."),
+    ("Nuevo Expediente", "Formulario de 11 secciones en el mismo orden del Excel oficial BASE EXPEDIENTES 2026. 'Fecha de los hechos' y 'Fecha posible prescripción' son texto libre. Incluye selectores de Tipología y Área de Origen."),
+    ("Semáforos", "Indagación previa y investigación: 6 meses. Prórroga: fecha + tiempo de prórroga (6 meses si se deja vacío). Prescripción: la fecha posible registrada, o hechos + 5 años; '≈' indica fecha aproximada (solo año o mes). Solo corre el semáforo de la etapa actual; los expedientes archivados, acumulados, incorporados o trasladados no generan alertas."),
     ("Editar / Ver detalle", "Permite consultar o modificar cualquier expediente existente."),
-    ("Importar Excel", "Carga masiva de expedientes desde un archivo Excel con el formato estándar."),
+    ("Importar Excel", "Carga masiva desde el Excel oficial de la oficina o desde un Excel exportado por el sistema. Las columnas se reconocen por su encabezado."),
     ("Exportar filtrado", "Descarga un Excel personalizado eligiendo campos y filtros activos."),
     ("Seguimiento Mensual", "Tabla de actuaciones mes a mes por expediente. Haga clic en cualquier celda para registrar o editar la actuación de ese mes."),
 ], col_widths=[5, 11])

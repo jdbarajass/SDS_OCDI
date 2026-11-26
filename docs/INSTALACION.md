@@ -44,9 +44,10 @@ C:\SDS_OCDI\
 │   ├── templates\
 │   ├── database.py
 │   └── main.py
+├── docs\
+│   └── INSTALACION.md
 ├── iniciar.bat
-├── requirements.txt
-└── INSTALACION.md
+└── requirements.txt
 ```
 
 ---

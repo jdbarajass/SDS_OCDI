@@ -79,7 +79,7 @@
         </div>
 
         <div class="filter-section">
-            <label class="filter-label">Alertas de vencimiento</label>
+            <label class="filter-label">Alertas de vencimiento <small style="font-weight:400">(si marca varias, se incluye cualquiera de ellas)</small></label>
             <div class="check-group">
                 <label class="check-item">
                     <input type="checkbox" name="solo_vencidos" value="1"
@@ -89,12 +89,12 @@
                 <label class="check-item">
                     <input type="checkbox" name="proximos_30" value="1"
                            {% if filtros.proximos_30 %}checked{% endif %}>
-                    Próximos a vencer (30 días hábiles)
+                    Vencen en 0–30 días hábiles
                 </label>
                 <label class="check-item">
                     <input type="checkbox" name="proximos_60" value="1"
                            {% if filtros.proximos_60 %}checked{% endif %}>
-                    Próximos a vencer (60 días hábiles)
+                    Vencen en 31–60 días hábiles
                 </label>
             </div>
         </div>
@@ -113,7 +113,7 @@
                 <span class="bloque-icon">📋</span>
                 <div>
                     <strong>Bloque 1 — Identificación</strong>
-                    <small>N° Expediente, año, mes, medio ingreso, radicado, abogado, impedimento, tipo — <em>siempre incluido</em></small>
+                    <small>N° expediente, año, ITEM, mes, tipo, canal de ingreso, radicado y fecha, fecha de reparto, abogado, impedimento, etapa procesal y estado final — <em>siempre incluido</em></small>
                 </div>
             </label>
             <label class="bloque-item">
@@ -122,7 +122,7 @@
                 <span class="bloque-icon">👤</span>
                 <div>
                     <strong>Bloque 2 — Partes</strong>
-                    <small>Investigado, cédula, perfil, área origen, entidad, quejoso</small>
+                    <small>Entidad remitente, quejoso/informante, disciplinados, identificación, cargo, área de origen</small>
                 </div>
             </label>
             <label class="bloque-item">
@@ -130,8 +130,8 @@
                        {% if 'asunto' not in filtros.bloques_off %}checked{% endif %}>
                 <span class="bloque-icon">📝</span>
                 <div>
-                    <strong>Bloque 3 — Asunto y Tipología</strong>
-                    <small>Asunto, tipología, valores institucionales, siniestro, maltrato, corrupción, fecha hechos</small>
+                    <strong>Bloque 3 — Hechos y Tipología</strong>
+                    <small>Descripción de los hechos, tipo de conducta, tipología y su descripción, siniestro, maltrato, corrupción, valores, fecha de los hechos y fecha posible prescripción</small>
                 </div>
             </label>
             <label class="bloque-item">
@@ -140,7 +140,7 @@
                 <span class="bloque-icon">🔍</span>
                 <div>
                     <strong>Bloque 4 — Indagación Previa</strong>
-                    <small>Apertura expediente, autos, vencimiento y última actuación de indagación</small>
+                    <small>Fecha y N° de auto de apertura, fecha de vencimiento (calculada)</small>
                 </div>
             </label>
             <label class="bloque-item">
@@ -149,7 +149,7 @@
                 <span class="bloque-icon">⚖️</span>
                 <div>
                     <strong>Bloque 5 — Investigación Disciplinaria</strong>
-                    <small>Autos, vencimiento, prórroga, vencimiento prórroga y última actuación</small>
+                    <small>Fecha y N° de auto de apertura, vencimiento (calculado), prórroga SI/NO, auto, fecha, tiempo y vencimiento de la prórroga</small>
                 </div>
             </label>
             <label class="bloque-item">
@@ -158,10 +158,20 @@
                 <span class="bloque-icon">🏁</span>
                 <div>
                     <strong>Bloque 6 — Cierre</strong>
-                    <small>Autos traslado, acumulación, archivo, pliego de cargos, etapa, estado, observaciones</small>
+                    <small>Última actuación y fecha de último impulso, traslado, pliego de cargos y su descripción, acumulación, archivo, observaciones</small>
+                </div>
+            </label>
+            <label class="bloque-item">
+                <input type="checkbox" name="bloques" value="semaforos"
+                       {% if 'semaforos' not in filtros.bloques_off %}checked{% endif %}>
+                <span class="bloque-icon">🚦</span>
+                <div>
+                    <strong>Bloque 7 — Semáforos</strong>
+                    <small>Estado de cada semáforo (indagación, investigación, prórroga, prescripción) y fecha de prescripción calculada</small>
                 </div>
             </label>
         </div>
+        <p class="panel-desc" style="margin-top:8px">Las columnas salen con los mismos encabezados y en el mismo orden del Excel oficial "BASE EXPEDIENTES 2026", así que el archivo se puede volver a importar.</p>
 
         <!-- VISTA PREVIA -->
         <div class="preview-box">

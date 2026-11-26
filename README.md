@@ -450,6 +450,10 @@ No integrado al Backup General/ZIP (decisión consciente). Desde 2026-11-19 sí 
 
 ### Changelog detallado
 
+#### 2026-11-26 — Nombre de la abogada Nelcy unificado en Base Expedientes
+
+- El Excel oficial la escribe "MANJARREZ"; en Usuarios y en todos los demás módulos (incluido Compensatorios) está como "NELCY MARINA MANJAREZ  MORON". Por decisión de la oficina se dejó el nombre de la plataforma: se actualizaron sus 22 expedientes y se agregó la equivalencia en `ABOGADO_ALIAS` del importador para que futuras cargas del Excel no lo vuelvan a separar.
+
 #### 2026-11-26 — Retiro del módulo Matriz de Seguimiento
 
 - El módulo nunca tuvo registros (0 trámites) y la oficina ya no lo necesita. Se quitó del todo:

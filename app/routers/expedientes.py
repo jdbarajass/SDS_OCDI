@@ -56,6 +56,11 @@ ABOGADO_ALIAS = {
     "RODOLFO CARRILLO": "RODOLFO CARRILLO QUINTERO",
     "LUZ ALBA FARFAN": "LUZ ALBA FARFAN CASALLAS",
     "CARMEN AVILA": "CARMEN ROSA AVILA ROBLES",
+    # El Excel la escribe "MANJARREZ"; en Usuarios y en todos los demás módulos
+    # (incluido Compensatorios) está como "MANJAREZ  MORON" — con doble espacio.
+    # Decisión del usuario (2026-11-26): dejarlo igual a la plataforma.
+    "NELCY MARINA MANJARREZ MORON": "NELCY MARINA MANJAREZ  MORON",
+    "NELCY MARINA MANJAREZ MORON": "NELCY MARINA MANJAREZ  MORON",
 }
 
 TIPOS_EXPEDIENTE = ["FISICO", "ELECTRONICO"]

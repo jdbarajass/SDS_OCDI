@@ -235,6 +235,30 @@ def test_roundtrip_exportar_e_importar(admin_client):
         assert despues[campo] == antes[campo], campo
 
 
+def test_roundtrip_no_inventa_na_ni_altera_espacios(admin_client):
+    """Regresión (verificación 2026-11-26): el export llenaba con "N/A" el tipo
+    de conducta vacío y al reimportar quedaba "N/A"; y el importador colapsaba
+    los espacios dobles de las observaciones."""
+    from app.database import get_db
+    conn = get_db()
+    importar_libro_expedientes(conn, _libro_oficial([
+        _fila(9, 2024, **{"CONDUCTA INSTANTANEA/CONDUCTA PERMANENTE O CONTINUADA/ CONDUCTA OMISIVA": None,
+                          "PRORROGA SI/NO": None}),
+    ]))
+    conn.execute("UPDATE expedientes SET observaciones='RAD 1  DEL  DIA' WHERE n_expediente='9' AND anio=2024")
+    conn.commit()
+    conn.close()
+    wb = openpyxl.load_workbook(io.BytesIO(admin_client.get("/exportar-filtrado/descargar").content), data_only=True)
+    conn = get_db()
+    importar_libro_expedientes(conn, wb)
+    conn.commit()
+    r = conn.execute("SELECT * FROM expedientes WHERE n_expediente='9' AND anio=2024").fetchone()
+    conn.close()
+    assert r["tipo_conducta"] is None
+    assert r["prorroga"] is None
+    assert r["observaciones"] == "RAD 1  DEL  DIA"
+
+
 def test_formulario_y_lista_cargan(admin_client):
     r = admin_client.get("/expediente/nuevo")
     assert r.status_code == 200 and "FECHA POSIBLE PRESCRIPCIÓN" in r.text

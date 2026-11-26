@@ -528,6 +528,10 @@ async def lista_expedientes(
     msg: str = "",
 ):
     conn = get_db()
+    # Parámetros de URL alterados a mano no deben tumbar la página (antes: 500).
+    por_pagina = max(1, min(por_pagina, 500))
+    if not anio.strip().isdigit():
+        anio = ""
     filtros = ["eliminado_en IS NULL"]
     params = []
 
@@ -537,9 +541,10 @@ async def lista_expedientes(
             OR nombre_investigado LIKE ? OR asunto LIKE ?
             OR n_radicado LIKE ? OR quejoso LIKE ?
             OR entidad_origen LIKE ? OR tipologia LIKE ?
+            OR abogado_asignado LIKE ? OR perfil_investigado LIKE ?
         )""")
         q_int = int(q.strip()) if q.strip().isdigit() else -1
-        params += [f"%{q}%", q_int] + [f"%{q}%"] * 7
+        params += [f"%{q}%", q_int] + [f"%{q}%"] * 9
     if anio:
         filtros.append("anio = ?")
         params.append(int(anio))
@@ -906,7 +911,9 @@ async def exportar_descargar(
     except ImportError:
         return RedirectResponse("/expedientes?msg=error_openpyxl")
 
-    anios_sel    = request.query_params.getlist("anios")
+    anios_sel    = [a for a in request.query_params.getlist("anios") if a.strip().isdigit()]
+    if not anio.strip().isdigit():
+        anio = ""
     abogados_sel = request.query_params.getlist("abogados")
     etapas_sel   = request.query_params.getlist("etapas")
     estados_sel  = request.query_params.getlist("estados")
@@ -1013,7 +1020,10 @@ async def exportar_descargar(
     def _valor(d, campo, tipo):
         v = d.get(campo)
         if v is None or str(v).strip() == "":
-            return "N/A"
+            # En Tipo de conducta y Prórroga "N/A" es una opción real de la
+            # lista: si está vacío se deja la celda vacía para que al reimportar
+            # no se convierta en "N/A".
+            return None if campo in _CAMPOS_NA_VALIDO else "N/A"
         if tipo == "fecha" or (tipo == "calc" and campo.startswith("fecha_")):
             f = _safe_date(v)
             return f if f else v
@@ -1132,6 +1142,8 @@ _VACIOS = ("", "nan", "None", "#VALUE!", "#N/A", "#REF!", "—")
 # En estos campos "N/A" es un valor con significado (opción de la lista);
 # en el resto equivale a vacío (el exportador escribe N/A en celdas vacías).
 _CAMPOS_NA_VALIDO = {"tipo_conducta", "prorroga"}
+_CAMPOS_TEXTO_LARGO = {"observaciones", "asunto", "descripcion_tipologia", "descripcion_cargos",
+                       "nombre_investigado", "perfil_investigado", "cedula", "n_radicado"}
 
 
 def _valor_texto(val):
@@ -1210,7 +1222,10 @@ def _normalizar_import(campo: str, val, notas: list, correcciones: list, etiquet
     s = _valor_texto(val)
     if s is None:
         return None
-    s = re.sub(r"[ \t]+", " ", s).strip()
+    # Los textos largos (observaciones, hechos, descripciones) se guardan tal
+    # cual; en los campos cortos se colapsan espacios dobles ("MARA LUCIA UCROS  MERLANO").
+    if campo not in _CAMPOS_TEXTO_LARGO:
+        s = re.sub(r"[ \t]+", " ", s).strip()
     if s.upper() in ("N/A", "NA") and campo not in _CAMPOS_NA_VALIDO:
         return None
 

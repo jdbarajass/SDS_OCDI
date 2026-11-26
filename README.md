@@ -462,6 +462,16 @@ No integrado al Backup General/ZIP (decisión consciente). Desde 2026-11-19 sí 
 
 ### Changelog detallado
 
+#### 2026-11-26 — Verificación integral de v5.7 (después de reiniciar el servidor)
+
+- Servidor real: 23 páginas de todos los módulos y 172 vistas de detalle/edición sin errores; lista, dashboard y exportación coinciden (51 vencidos, 19 en 0–30 días hábiles, 14 en 31–60).
+- BD real vs Excel oficial: 15.092 celdas comparadas, 0 diferencias (308 expedientes, ninguno de más ni de menos).
+- Sobre una copia de la BD: crear, editar (conserva campos legados), eliminar → papelera → restaurar → purgar, seguimiento mensual, reimportar el Excel 2 veces, exportar → importar y Backup General sin pérdidas.
+- **Corregido**: el ida y vuelta exportar → importar juntaba espacios dobles en Observaciones y convertía Tipo de conducta / Prórroga vacíos en "N/A". Con prueba de regresión.
+- **Corregido** (venía de antes): `por_pagina=0`, `anio=abc` o `anios=abc` en la URL daban error 500.
+- El cuadro de búsqueda de la lista ahora también busca por abogado y por cargo del disciplinado.
+- JavaScript de las páginas del módulo validado con `node --check`; seguridad: sin sesión todo redirige al login, sin inyección SQL ni XSS, y un abogado sin permiso no puede importar.
+
 #### 2026-11-26 — Orden de la carpeta del proyecto
 
 - Documentación movida a `docs/` (`INSTALACION.md`, `RESTAURACION.md`, `AUDITORIA.md`, `SBOM.md`). Se actualizaron los enlaces del README, la página `/backup/restauracion`, `restaurar_backup.py` y los tests.

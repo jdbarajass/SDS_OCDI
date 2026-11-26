@@ -2,9 +2,8 @@
 Control de Compensatorios Fin de Año — Resolución 2307 de 2026 (modifica
 temporalmente la Resolución 2316 de 2023).
 
-Autogestión: cada funcionario registra sus propias horas compensadas (igual
-que la Matriz de Seguimiento de abogados, pero aquí aplica a TODOS los
-roles, no solo abogados). Admin/jefe pueden ver y editar la de cualquiera,
+Autogestión: cada funcionario registra sus propias horas compensadas (aplica
+a TODOS los roles, no solo abogados). Admin/jefe pueden ver y editar la de cualquiera,
 y son los únicos que pueden ajustar metas por justa causa o configurar el
 ciclo (turnos, sábados habilitados, fechas, metas de horas) — todo eso vive
 en datos, no en código, para poder reutilizar el módulo en años siguientes.
@@ -90,7 +89,7 @@ def _roster_compensatorios(conn) -> list[str]:
 def _nombre_efectivo(user: dict, nombre_qs: str) -> str:
     """Superusuarios pueden operar sobre cualquier funcionario vía ?nombre=;
     todos los demás quedan forzados a su propio nombre sin importar lo que
-    venga en el parámetro (mismo patrón de aislamiento que Matriz)."""
+    venga en el parámetro (aislamiento por dueño)."""
     if user.get("rol") in ROLES_SUPERUSUARIO and nombre_qs.strip():
         return nombre_qs.strip().upper()
     return user["nombre_completo"]

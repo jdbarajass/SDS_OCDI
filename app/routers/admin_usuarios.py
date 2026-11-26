@@ -116,12 +116,8 @@ async def crear_usuario(
     if rol not in ROLES_SUPERUSUARIO:
         puede_escribir_default = 1 if rol in ROLES_ESCRITURA_DEFAULT else 0
         for modulo, _ in MODULOS_SISTEMA:
-            # "matriz" (Matriz de Seguimiento) invierte la regla: es la
-            # bitácora manual del abogado, no de secretaría.
             # "compensatorios" es autogestión: todos los roles escriben la suya.
-            if modulo == "matriz":
-                escribir = 1 if rol == "abogado" else 0
-            elif modulo == "compensatorios":
+            if modulo == "compensatorios":
                 escribir = 1
             else:
                 escribir = puede_escribir_default

@@ -310,27 +310,8 @@ CREATE TABLE IF NOT EXISTS bienes_muebles (
     updated_at TEXT DEFAULT (datetime('now','localtime'))
 );
 
--- ── MATRIZ DE SEGUIMIENTO DE ABOGADOS (traza manual de trámites en BPM) ──────
-CREATE TABLE IF NOT EXISTS matriz_seguimiento (
-    id                      INTEGER PRIMARY KEY AUTOINCREMENT,
-    abogado                 TEXT NOT NULL,
-    n_expediente            TEXT,
-    n_bpm                   TEXT,
-    tipo_tramite            TEXT,
-    etapa_bpm               TEXT,
-    asunto                  TEXT,
-    ultima_actuacion        TEXT,
-    fecha_ultima_actuacion  TEXT,
-    proxima_actuacion       TEXT,
-    fecha_limite            TEXT,
-    estado                  TEXT DEFAULT 'EN TRÁMITE',
-    observaciones           TEXT,
-    eliminado_en            TEXT,
-    eliminado_por           TEXT,
-    created_at              TEXT DEFAULT (datetime('now', 'localtime')),
-    updated_at              TEXT DEFAULT (datetime('now', 'localtime')),
-    created_by              TEXT
-);
+-- (2026-11-26) La tabla matriz_seguimiento del módulo Matriz de Seguimiento
+-- (retirado sin datos) ya no se crea; en BD existentes queda vacía e intacta.
 
 CREATE TABLE IF NOT EXISTS prestamos_equipos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -459,9 +440,6 @@ CREATE INDEX IF NOT EXISTS ix_correspondencia_eliminado_en ON correspondencia(el
 CREATE INDEX IF NOT EXISTS ix_exp_digitales_eliminado_en ON exp_digitales(eliminado_en);
 CREATE INDEX IF NOT EXISTS ix_control_autos_eliminado_en ON control_autos_sustanciacion(eliminado_en);
 
-CREATE INDEX IF NOT EXISTS ix_matriz_seguimiento_abogado ON matriz_seguimiento(abogado);
-CREATE INDEX IF NOT EXISTS ix_matriz_seguimiento_eliminado_en ON matriz_seguimiento(eliminado_en);
-CREATE INDEX IF NOT EXISTS ix_matriz_seguimiento_fecha_limite ON matriz_seguimiento(fecha_limite);
 
 CREATE INDEX IF NOT EXISTS ix_comp_turnos_ciclo ON comp_turnos(ciclo_id);
 CREATE INDEX IF NOT EXISTS ix_comp_sabados_ciclo ON comp_sabados(ciclo_id);
@@ -783,23 +761,10 @@ def init_db():
                 (u["id"], "equipos", escribir),
             )
 
-    # Migración: permisos por defecto del módulo "matriz" (Matriz de Seguimiento)
-    # para usuarios ya existentes. A diferencia de los demás módulos, aquí son
-    # los ABOGADOS quienes tienen escritura por defecto (es su bitácora manual
-    # de trámites en BPM); secretario/auxiliar quedan solo con visibilidad
-    # (supervisión), ajustable luego desde el panel de admin.
-    for u in conn.execute("SELECT id, rol FROM usuarios").fetchall():
-        if u["rol"] in ("admin", "jefe"):
-            continue
-        ya_existe = conn.execute(
-            "SELECT 1 FROM permisos_modulo WHERE user_id=? AND modulo='matriz'", (u["id"],)
-        ).fetchone()
-        if not ya_existe:
-            escribir = 1 if u["rol"] == "abogado" else 0
-            conn.execute(
-                "INSERT INTO permisos_modulo (user_id, modulo, puede_escribir, puede_ver) VALUES (?,?,?,1)",
-                (u["id"], "matriz", escribir),
-            )
+    # Migración (2026-11-26): el módulo "matriz" (Matriz de Seguimiento) se
+    # retiró — nunca tuvo registros. Se limpian sus filas de permisos para que
+    # no aparezca en el panel de Usuarios y Permisos.
+    conn.execute("DELETE FROM permisos_modulo WHERE modulo = 'matriz'")
 
     # Migración: permisos por defecto del módulo "compensatorios" (Control de
     # Compensatorios Fin de Año) para usuarios ya existentes. A diferencia de
@@ -933,11 +898,9 @@ def _seed_usuarios(conn):
         # admin y jefe no necesitan filas de permisos (bypasean la verificación)
         if rol not in ("admin", "jefe"):
             for modulo in modulos:
-                # "matriz" (Matriz de Seguimiento): es la bitácora manual del
-                # abogado, secretario/auxiliar solo la supervisan sin editarla.
                 # "compensatorios": autogestión de TODOS los roles (cada uno
                 # registra sus propias horas), no solo abogados.
-                escribir = 0 if modulo == "matriz" else 1
+                escribir = 1
                 conn.execute(
                     "INSERT INTO permisos_modulo (user_id, modulo, puede_escribir, puede_ver) VALUES (?,?,?,1)",
                     (uid, modulo, escribir),
@@ -950,9 +913,9 @@ def _seed_usuarios(conn):
         )
         uid = cur.lastrowid
         for modulo in modulos:
-            # Los abogados sí tienen escritura por defecto en su propia matriz
-            # y en su propia bitácora de compensatorios.
-            escribir = 1 if modulo in ("matriz", "compensatorios") else 0
+            # Los abogados sí tienen escritura por defecto en su propia
+            # bitácora de compensatorios.
+            escribir = 1 if modulo == "compensatorios" else 0
             conn.execute(
                 "INSERT INTO permisos_modulo (user_id, modulo, puede_escribir, puede_ver) VALUES (?,?,?,1)",
                 (uid, modulo, escribir),

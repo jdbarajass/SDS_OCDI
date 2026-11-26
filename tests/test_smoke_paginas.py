@@ -25,7 +25,6 @@ PAGINAS = [
     "/pdf-tools",
     "/equipos",
     "/equipos/bienes/lista",
-    "/matriz",
     "/compensatorios",
     "/buscar",
     "/admin/usuarios",

@@ -58,7 +58,6 @@ TABLAS_RESUMEN = [
     ("exp_digitales", "Expedientes Digitales"),
     ("sala_agenda", "Sala de Audiencias"),
     ("prestamos_equipos", "Préstamo de Equipos"),
-    ("matriz_seguimiento", "Matriz de Seguimiento"),
     ("comp_registro", "Compensatorios"),
     ("usuarios", "Usuarios"),
     ("permisos_modulo", "Permisos"),
@@ -69,7 +68,7 @@ TABLAS_RESUMEN = [
 PAGINAS_PRUEBA = [
     "/login", "/", "/expedientes", "/dashboard", "/control-autos/",
     "/correspondencia/", "/sdqs/", "/digitales/", "/sala/", "/equipos/",
-    "/matriz/", "/compensatorios/", "/backup/", "/admin/usuarios",
+    "/compensatorios/", "/backup/", "/admin/usuarios",
 ]
 
 

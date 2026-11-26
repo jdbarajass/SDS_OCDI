@@ -72,13 +72,6 @@ async def hub(request: Request, msg: str = "", backup: str = ""):
     conn = get_db()
 
     current_user = getattr(request.state, "user", None)
-    if current_user and current_user.get("rol") == "abogado":
-        total_matriz = conn.execute(
-            "SELECT COUNT(*) FROM matriz_seguimiento WHERE eliminado_en IS NULL AND abogado = ?",
-            (current_user["nombre_completo"],)
-        ).fetchone()[0]
-    else:
-        total_matriz = conn.execute("SELECT COUNT(*) FROM matriz_seguimiento WHERE eliminado_en IS NULL").fetchone()[0]
 
     total_base      = conn.execute("SELECT COUNT(*) FROM expedientes WHERE eliminado_en IS NULL").fetchone()[0]
     total_digitales = conn.execute("SELECT COUNT(*) FROM exp_digitales WHERE eliminado_en IS NULL").fetchone()[0]
@@ -129,7 +122,6 @@ async def hub(request: Request, msg: str = "", backup: str = ""):
         total_sdqs=total_sdqs,
         total_prestamos_activos=total_prestamos_activos,
         total_bienes=total_bienes,
-        total_matriz=total_matriz,
         ciclo_comp=ciclo_comp, mi_resumen_comp=mi_resumen_comp,
         msg=msg,
         backup_estado=backup,

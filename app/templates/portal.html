@@ -289,9 +289,6 @@
         {% if not permisos or permisos.get('digitales', {}).get('puede_ver', True) %}
         <a href="/digitales/" class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>Expedientes Digitales</a>
         {% endif %}
-        {% if not permisos or permisos.get('matriz', {}).get('puede_ver', True) %}
-        <a href="/matriz/" class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>Matriz de Seguimiento</a>
-        {% endif %}
 
         {% if not permisos or permisos.get('compensatorios', {}).get('puede_ver', True) %}
         <div class="nav-label">Talento humano</div>
@@ -459,8 +456,7 @@
            or (not permisos or permisos.get('correspondencia', {}).get('puede_ver', True))
            or (not permisos or permisos.get('control_autos', {}).get('puede_ver', True))
            or (not permisos or permisos.get('sdqs', {}).get('puede_ver', True))
-           or (not permisos or permisos.get('digitales', {}).get('puede_ver', True))
-           or (not permisos or permisos.get('matriz', {}).get('puede_ver', True)) %}
+           or (not permisos or permisos.get('digitales', {}).get('puede_ver', True)) %}
         <div class="section">
             <div class="section-head"><h3>Casos y trámites</h3><div class="rule"></div></div>
             <div class="grid">
@@ -518,15 +514,6 @@
                 </a>
                 {% endif %}
 
-                {% if not permisos or permisos.get('matriz', {}).get('puede_ver', True) %}
-                <a href="/matriz/" class="mcard mc-forest">
-                    <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg></span>
-                    <div class="title">Matriz de Seguimiento</div>
-                    <div class="desc">Bitácora manual de cada abogado sobre sus trámites en el BPM.</div>
-                    <div class="stats"><div><div class="stat">{{ total_matriz }}</div><div class="stat-label">{% if current_user and current_user.rol == 'abogado' %}Tus trámites{% else %}Trámites{% endif %}</div></div></div>
-                    <div class="cta">Abrir módulo <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 12h14M13 6l6 6-6 6"/></svg></div>
-                </a>
-                {% endif %}
 
             </div>
         </div>

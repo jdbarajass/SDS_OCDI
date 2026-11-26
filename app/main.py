@@ -11,7 +11,7 @@ from app.database import init_db
 from app.routers import (
     expedientes, importar, dashboard, seguimiento,
     portal, digitales, sala, backup, correspondencia, control_autos,
-    pdf_tools, equipos, reportes, buscar, matriz, compensatorios,
+    pdf_tools, equipos, reportes, buscar, compensatorios,
 )
 from app.routers import sdqs as sdqs_router
 from app.routers import auth as auth_router
@@ -47,7 +47,6 @@ _URL_MODULO_MAP = [
     ("/sala",            "sala"),
     ("/backup",          "backup"),
     ("/equipos",         "equipos"),
-    ("/matriz",          "matriz"),
     ("/compensatorios",  "compensatorios"),
 ]
 
@@ -215,7 +214,6 @@ app.include_router(pdf_tools.router)
 app.include_router(equipos.router)
 app.include_router(reportes.router)
 app.include_router(buscar.router)
-app.include_router(matriz.router)
 app.include_router(compensatorios.router)
 
 

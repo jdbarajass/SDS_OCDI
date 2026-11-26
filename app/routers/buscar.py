@@ -9,7 +9,7 @@ Cómo funciona:
 - Las palabras con números ignoran guiones, puntos, barras y espacios:
   "2023-ER-8331" encuentra "2023ER8331" y al revés.
 - Respeta los mismos permisos y aislamientos de cada módulo: puede_ver por
-  módulo, la Matriz del abogado solo trae lo suyo y Compensatorios solo trae
+  módulo, y Compensatorios solo trae
   los registros propios (salvo admin/jefe). Lo que está en la papelera no sale.
 
 Se filtra en Python y no con LIKE de SQLite porque LIKE no ignora tildes.
@@ -214,16 +214,6 @@ FUENTES = [
         "link": lambda r, u: f"/control-autos/{r['id']}",
         "nombre": lambda r: f"Auto {_f(r.get('numero_auto')) or '—'}" + (f" — Exp. {r['expediente']}" if _f(r.get('expediente')) else ""),
         "sub": lambda r: " · ".join(x for x in [_fecha(r.get("fecha_auto")), _f(r.get("abogado_responsable"))] if x),
-    },
-    {
-        "clave": "matriz", "modulo": "matriz", "icono": "🗂️", "titulo": "Matriz de Seguimiento",
-        "sql": "SELECT * FROM matriz_seguimiento WHERE eliminado_en IS NULL",
-        # El abogado solo ve su propia matriz (mismo aislamiento que el módulo).
-        "filtro": lambda r, u: not (u and u.get("rol") == "abogado")
-                               or (r.get("abogado") or "").strip().upper() == (u.get("nombre_completo") or "").strip().upper(),
-        "link": lambda r, u: f"/matriz/{r['id']}",
-        "nombre": lambda r: f"BPM {r['n_bpm']}" if _f(r.get("n_bpm")) else (_f(r.get("n_expediente")) or f"Trámite #{r['id']}"),
-        "sub": lambda r: " · ".join(x for x in [_f(r.get("abogado")), _f(r.get("etapa_bpm")), _f(r.get("estado"))] if x),
     },
     {
         "clave": "sala", "modulo": "sala", "icono": "📅", "titulo": "Sala de Audiencias",

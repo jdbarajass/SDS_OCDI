@@ -381,21 +381,9 @@ Reutiliza las mismas funciones de cálculo de semáforo que los módulos de orig
 
 ---
 
-### Módulo 11 — MATRIZ DE SEGUIMIENTO — ABOGADOS (`/matriz/`)
+### Módulo 11 — MATRIZ DE SEGUIMIENTO — ABOGADOS — ❌ RETIRADO (2026-11-26)
 
-Bitácora manual y exclusiva por abogado sobre en qué va cada trámite dentro del BPM (plataforma AgilSalud, donde OCDI radica y sube expedientes). No es un espejo automático de otros módulos: cada abogado la llena a mano como recordatorio de etapa y pendientes.
-
-| # | Funcionalidad | Estado |
-|---|---------------|--------|
-| 1 | **Lista de trámites** — Filtros por expediente/BPM/asunto, tipo de trámite, etapa BPM y estado; paginación | ✅ v5.3 |
-| 2 | **CRUD** — Crear, ver detalle, editar, eliminar (papelera de reciclaje) | ✅ v5.3 |
-| 3 | **Aislamiento por dueño forzado server-side** — cada abogado solo ve/edita sus propias filas, sin importar lo que venga en el formulario o en la URL; admin/jefe supervisan todo | ✅ v5.3 |
-| 4 | **Semáforo de fecha límite** — reutiliza `calcular_alerta()` (mismo cálculo de días hábiles Colombia que el resto del sistema) | ✅ v5.3 |
-| 5 | **Historial de cambios y papelera** — mismo patrón que los 5 módulos de casos | ✅ v5.3 |
-| 6 | **Exportar Excel** | ✅ v5.3 |
-| 7 | **Permisos invertidos** — a diferencia del resto del sistema, aquí abogados tienen escritura por defecto y secretario/auxiliar solo supervisión de lectura | ✅ v5.3 |
-
-Sin importador Excel (es manual por diseño). No integrado al Backup General/ZIP (decisión consciente por alcance).
+Se creó en v5.3 (2026-09-16) como bitácora manual de cada abogado sobre sus trámites en el BPM, pero nunca se usó (0 registros). Se retiró por solicitud de la oficina: código, plantillas, ruta `/matriz`, tarjeta del portal, permisos y búsqueda global. La tabla vacía `matriz_seguimiento` queda en las BD existentes sin tocar. Si se necesita de nuevo, el código está en el historial de git (commit anterior a su retiro).
 
 ---
 
@@ -461,6 +449,18 @@ No integrado al Backup General/ZIP (decisión consciente). Desde 2026-11-19 sí 
 ---
 
 ### Changelog detallado
+
+#### 2026-11-26 — Retiro del módulo Matriz de Seguimiento
+
+- El módulo nunca tuvo registros (0 trámites) y la oficina ya no lo necesita. Se quitó del todo:
+  - El router `app/routers/matriz.py` y sus 4 plantillas.
+  - La ruta `/matriz` y su permiso en `main.py`.
+  - La tarjeta y el enlace del menú del portal, con su contador.
+  - El módulo en Usuarios y Permisos (`MODULOS_SISTEMA`); una migración borra sus filas de `permisos_modulo`.
+  - La fuente de la búsqueda global.
+  - La creación de la tabla y los índices en el esquema.
+  - Su entrada en `restaurar_backup.py` y en la prueba de humo.
+- La tabla vacía `matriz_seguimiento` **no** se borró de la BD existente (sin operaciones destructivas).
 
 #### 2026-11-26 — Verificación integral de v5.7 (después de reiniciar el servidor)
 

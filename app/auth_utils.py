@@ -13,7 +13,6 @@ MODULOS_SISTEMA = [
     ("backup",          "📦 Backup"),
     ("sdqs",            "📩 SDQS"),
     ("equipos",         "💻 Préstamo de Equipos"),
-    ("matriz",          "🗂️ Matriz de Seguimiento (Abogados)"),
     ("compensatorios",  "⏱️ Compensatorios Fin de Año"),
 ]
 
